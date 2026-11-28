@@ -392,6 +392,8 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
     "-e", `REPO=${repo}`, "-e", `ISSUE=${issue.number}`, "-e", `BRANCH=factory/${issue.number}`,
     "-e", `MODEL=${cfg.model}`, "-e", `WORKFLOW=${cfg.workflow}`, "-e", `PHASE=${phase}`, "-e", `MODE=${mode}`,
     "-e", "GH_TOKEN", "-e", authVar, // Werte kommen aus der Umgebung, nicht aus der Kommandozeile
+    // Hintergrund-Subagenten nicht nach 10 Minuten abbrechen; das Job-Timeout begrenzt den Lauf.
+    "-e", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0",
     "-v", `${dir}:/work`, ...scenarioMount,
     await imageFor(cfg, repo),
   ], { GH_TOKEN: ghToken });
