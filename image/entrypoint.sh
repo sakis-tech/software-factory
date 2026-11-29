@@ -57,8 +57,9 @@ PLAYBOOK="/factory/workflows/$WORKFLOW/playbook.md"
 [ -f "$PLAYBOOK" ] || PLAYBOOK=/factory/playbook.md
 
 # Ein Claude-Code-Aufruf. Alle Aufrufe eines Laufs landen hintereinander in /work/claude.jsonl.
+# step.sh schließt den Aufruf, wenn der Agent den Schritt fertig gemeldet hat, Claude Code aber wegen Hintergrund-Arbeit nicht endet.
 run_claude() {
-  claude -p "$1" \
+  /factory/step.sh claude -p "$1" \
     --append-system-prompt-file "$PLAYBOOK" \
     --add-dir "/factory/workflows" \
     --model "$MODEL" \

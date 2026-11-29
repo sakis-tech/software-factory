@@ -116,6 +116,23 @@ So funktioniert es: Das Job-Image lädt `image/e2e-queue.cjs` über `NODE_OPTION
 
 Grenzen: Die Begrenzung gilt für Playwright unter Node. Andere Test-Werkzeuge (z. B. pytest-playwright) und eigene Browser-Skripte der Abnahme erfasst sie nicht. Setzt ein Projekt `NODE_OPTIONS` in seinen Skripten selbst neu, greift sie für diesen Aufruf nicht.
 
+## Wenn ein fertiger Lauf nicht endet
+
+`claude -p` beendet sich nach der letzten Antwort erst, wenn im Hintergrund nichts mehr läuft. Zwei Dinge halten einen fertigen Lauf auf (nachgestellt mit Claude Code 2.1.332):
+
+- ein Hintergrund-Befehl, dem der Agent eine lange eigene Laufzeit gegeben hat: Claude Code wartet bis zu deren Ende, höchstens 2 Stunden
+- ein Teil-Agent im Hintergrund, der endlos auf etwas wartet: Claude Code wartet unbegrenzt
+
+Eine Wartegrenze (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) löst das nicht: Sie wirkt beim ersten Fall gar nicht und stoppt beim zweiten auch Teil-Agenten, die noch arbeiten. Der Lauf meldet danach trotzdem Erfolg. Die Factory lässt sie deshalb ausgeschaltet (`0`).
+
+Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
+
+- Jeder Endstand (`approved`, `question`, `rejected`, `built`, `accepted`, `rework`, `unresolved`, `failed`) schließt den laufenden Schritt.
+- Schritte ohne eigenen Endstand (`/to-tickets`, `/implement-spec`, `/implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug lehnt ab, solange es uncommittete oder nicht gepushte Änderungen gibt.
+- `image/step.sh` startet jeden Claude-Code-Aufruf. Läuft er 3 Minuten nach einer solchen Meldung noch, beendet das Skript ihn und wertet den Schritt als erfolgreich. Ohne Meldung fasst es nichts an: Ein Agent, der noch arbeitet, wird nie auf Verdacht gestoppt.
+
+Was das nicht abdeckt: Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung. Dann greift wie bisher `jobTimeoutMinutes`.
+
 ## Zusätze (optional)
 
 Unter `extras/` liegen zwei Helfer, die nur lesen bzw. Chats starten. Den Runner selbst ändern sie nicht.

@@ -24,6 +24,11 @@ Deine Umgebung:
 6. **Belege statt Behauptungen.** Vor dem Review läuft `factory-verify` auf dem finalen, gepushten Commit. Bei sichtbaren Änderungen Screenshots mit `factory-screenshot`.
 7. **Nur aufräumen, was du gestartet hast.** Dev-Server auf freiem Port starten, PID merken, vor dem Ende stoppen. Nie Prozesse per Name beenden.
 8. **Technisch festgefahren heißt `failed`:** drei Fix-Runden am selben Fehler, kaputte Toolchain, Sackgasse → `factory-report failed "<Grund>"` und beenden.
+9. **Hintergrund-Arbeit sauber beenden.** `claude -p` endet erst, wenn im Hintergrund nichts mehr läuft. Ein vergessener Hintergrund-Befehl oder ein wartender Teil-Agent hält den ganzen Lauf auf.
+   - Warteschleifen brauchen immer ein Ende: eine Zeitgrenze von höchstens 10 Minuten, nie „bis es irgendwann klappt“. `pgrep -f "muster"` findet auch die eigene Schleife. Schreibe das Muster als `"[m]uster"`.
+   - Gib Hintergrund-Befehlen keine längere Laufzeit als nötig.
+   - Vor jedem Endstand (`approved`, `question`, `rejected`, `built`, `accepted`, `rework`, `unresolved`, `failed`) und vor `factory-report done`: Alle Teil-Agenten sind zurück, alle eigenen Hintergrund-Befehle sind beendet. Die Factory beendet den Lauf kurz nach einer solchen Meldung. Was dann noch läuft, wird abgebrochen und geht verloren.
+   - Ein Endstand ist die letzte Handlung. Danach nichts mehr starten, nur noch die Schlussantwort schreiben.
 
 ## Phase „Prüfung"
 

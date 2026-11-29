@@ -290,3 +290,61 @@ test("e2e-queue: zweiter Testlauf wartet, bis der erste fertig ist; nach hartem 
   assert.match(hung.err(), /Minuten beendet/);
   assert.ok(Date.now() - t2 < 8000);
 });
+
+// ---------- Fertig-Meldung: Schritt schließen, obwohl Claude Code wegen Hintergrund-Arbeit nicht endet ----------
+
+const stepSh = join(import.meta.dirname, "..", "image", "step.sh");
+const report = join(import.meta.dirname, "..", "image", "bin", "factory-report");
+const runStep = (work: string, script: string, graceSeconds = 1) => {
+  const t = Date.now();
+  const r = spawnSync("bash", [stepSh, "bash", "-c", script], { env: { ...process.env, FACTORY_WORK: work, FACTORY_DONE_GRACE_SECONDS: String(graceSeconds) }, encoding: "utf8", timeout: 30_000 });
+  return { code: r.status, err: r.stderr, ms: Date.now() - t };
+};
+
+test("step.sh: ohne Fertig-Meldung wird nichts angefasst, der Exit-Code des Aufrufs bleibt", () => {
+  assert.equal(runStep(tmp(), "sleep 3; exit 7").code, 7);
+  assert.equal(runStep(tmp(), "exit 0").code, 0);
+});
+
+test("step.sh: nach der Fertig-Meldung wird ein hängender Aufruf beendet und als Erfolg gewertet", () => {
+  const work = tmp();
+  const r = runStep(work, `date > "${work}/step-done"; sleep 600`);
+  assert.equal(r.code, 0);
+  assert.match(r.err, /fertig gemeldet/);
+  assert.ok(r.ms < 15_000, `dauerte ${r.ms} ms`);
+});
+
+test("step.sh: eine Fertig-Meldung aus einem früheren Schritt zählt nicht", () => {
+  const work = tmp();
+  writeFileSync(join(work, "step-done"), "alt");
+  const r = runStep(work, "sleep 4; exit 5");
+  assert.equal(r.code, 5);
+  assert.doesNotMatch(r.err, /fertig gemeldet/);
+});
+
+test("step.sh: endet der Aufruf nach der Meldung von selbst, bleibt sein Exit-Code", () => {
+  const work = tmp();
+  assert.equal(runStep(work, `date > "${work}/step-done"; sleep 1; exit 3`, 60).code, 3);
+});
+
+test("factory-report done: legt die Fertig-Meldung an, lehnt aber bei offenen Änderungen ab", () => {
+  const work = tmp();
+  const run = (args: string[]) => spawnSync("bash", [report, ...args], { env: { ...process.env, FACTORY_WORK: work }, encoding: "utf8" });
+  assert.equal(run(["done"]).status, 2); // Zusammenfassung fehlt
+  assert.equal(run(["done", "Tickets angelegt"]).status, 0); // kein Repo (z. B. Prüfung): erlaubt
+  assert.ok(lstatSync(join(work, "step-done")).isFile());
+
+  const work2 = tmp(), repo = join(work2, "repo");
+  mkdirSync(repo);
+  const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdio: "pipe" });
+  git("init", "-q"); writeFileSync(join(repo, "a.txt"), "1"); git("add", "."); git("commit", "-q", "-m", "a");
+  const run2 = (args: string[]) => spawnSync("bash", [report, ...args], { env: { ...process.env, FACTORY_WORK: work2 }, encoding: "utf8" });
+  writeFileSync(join(repo, "b.txt"), "offen");
+  const dirty = run2(["done", "fertig"]);
+  assert.equal(dirty.status, 2);
+  assert.match(dirty.stderr, /uncommittete Änderungen/);
+  assert.throws(() => lstatSync(join(work2, "step-done")));
+  git("add", "."); git("commit", "-q", "-m", "b");
+  assert.equal(run2(["done", "fertig"]).status, 0);
+});
+

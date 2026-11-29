@@ -12,6 +12,10 @@
 #                   factory-report rework    "<Zusammenfassung der Befunde>" --body-file <befunde>
 #                   factory-report unresolved "<Zusammenfassung>" --pr <url> --body-file <bericht>   (nur letzte Runde: nicht bestanden, Mensch entscheidet)
 # Immer:            factory-report failed    "<Grund>"
+# Ende eines Schritts ohne eigenen Endstand (z. B. /to-tickets, /implement-spec, /implement):
+#                   factory-report done      "<ein Satz, was fertig ist>"
+# done und jeder Endstand (approved, question, rejected, built, accepted, rework, unresolved, failed) schließen den
+# laufenden Schritt: Die Factory beendet Claude Code kurz danach, auch wenn im Hintergrund noch etwas läuft (/factory/step.sh).
 set -euo pipefail
 
 STAGE="${1:-}"; SUMMARY="${2:-}"
@@ -26,6 +30,24 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+WORKDIR="${FACTORY_WORK:-/work}"
+
+# Schritt fertig melden: ändert weder Status noch Kommentare, schließt nur den laufenden Schritt
+if [ "$STAGE" = "done" ]; then
+  [ -n "$SUMMARY" ] || { echo "Zusammenfassung fehlt: factory-report done \"<ein Satz, was fertig ist>\"" >&2; exit 2; }
+  if git -C "$WORKDIR/repo" rev-parse --git-dir >/dev/null 2>&1; then
+    if [ -n "$(git -C "$WORKDIR/repo" status --porcelain)" ]; then
+      echo "Nicht fertig gemeldet: Im Repo gibt es uncommittete Änderungen. Erst committen und pushen (oder verwerfen) und übrige Worktrees aufräumen, dann erneut melden." >&2; exit 2
+    fi
+    if git -C "$WORKDIR/repo" rev-parse '@{u}' >/dev/null 2>&1 && [ -n "$(git -C "$WORKDIR/repo" rev-list '@{u}..HEAD')" ]; then
+      echo "Nicht fertig gemeldet: Es gibt Commits, die noch nicht gepusht sind. Erst pushen, dann erneut melden." >&2; exit 2
+    fi
+  fi
+  date -u +%FT%TZ > "$WORKDIR/step-done"
+  echo "Gemeldet: Schritt fertig. Starte jetzt nichts mehr und schreibe nur noch deine Schlussantwort. Die Factory beendet den Schritt in Kürze; was dann im Hintergrund noch läuft, wird abgebrochen."
+  exit 0
+fi
+
 STEP=""; UNRESOLVED=false
 case "$STAGE" in
   checking|approved|question|rejected|failed) STATUS="$STAGE" ;;
@@ -34,7 +56,7 @@ case "$STAGE" in
   unresolved) STATUS="review"; UNRESOLVED=true ;;
   rework) STATUS="working" ;;
   architecture|implementing|verifying) STATUS="working"; STEP="$STAGE" ;;
-  *) echo "Unbekannter Stand '$STAGE'. Erlaubt: checking approved question rejected architecture implementing verifying built accepted rework unresolved failed" >&2; exit 2 ;;
+  *) echo "Unbekannter Stand '$STAGE'. Erlaubt: checking approved question rejected architecture implementing verifying built accepted rework unresolved failed done" >&2; exit 2 ;;
 esac
 # In der Abnahme sind Zwischenschritte kein Statuswechsel: der Status bleibt "Abnahme"
 if [ "${PHASE:-build}" = "accept" ] && { [ "$STATUS" = "checking" ] || { [ "$STATUS" = "working" ] && [ "$STAGE" != "rework" ]; }; }; then
@@ -93,5 +115,11 @@ case "$STAGE" in
 esac
 
 jq -n --arg status "$STATUS" --arg step "$STEP" --arg phase "$PHASE" --arg summary "$SUMMARY" --arg question "$QUESTION" --arg pr "$PR_URL" --argjson unresolved "$UNRESOLVED" \
-  '{status:$status, step:$step, phase:$phase, summary:$summary, question:$question, pr:$pr, unresolved:$unresolved, at:(now|todate)}' > /work/status.json
-echo "Gemeldet: $STAGE"
+  '{status:$status, step:$step, phase:$phase, summary:$summary, question:$question, pr:$pr, unresolved:$unresolved, at:(now|todate)}' > "$WORKDIR/status.json"
+# Ein Endstand beendet auch den laufenden Schritt (Zwischenstände wie checking oder implementing nicht)
+case "$STAGE" in
+  approved|question|rejected|built|accepted|review|unresolved|rework|failed)
+    date -u +%FT%TZ > "$WORKDIR/step-done"
+    echo "Gemeldet: $STAGE. Das ist ein Endstand: Starte jetzt nichts mehr und schreibe nur noch deine Schlussantwort. Die Factory beendet den Lauf in Kürze; was dann im Hintergrund noch läuft, wird abgebrochen." ;;
+  *) echo "Gemeldet: $STAGE" ;;
+esac
