@@ -3,12 +3,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstatSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  buildPrompt, caddyConfig, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  buildPrompt, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -227,4 +227,66 @@ test("Fehlerkommentar enthält keine Server-Dateien und keine Tokens", async () 
     startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 1 });
   const posted = calls.map((x) => x.stdin).join("\n");
   assert.ok(!posted.includes("GEHEIM"));
+});
+
+// ---------- Warteschlange für Browser-Tests ----------
+
+test("e2eEnv: Standard ist 1 Testlauf mit 2 Browsern, die Config kann beides ändern", () => {
+  assert.deepEqual(e2eEnv(cfg()), ["-e", "FACTORY_E2E_MAX_RUNS=1", "-e", "FACTORY_E2E_WORKERS=2", "-e", "FACTORY_E2E_MAX_MINUTES=30"]);
+  assert.deepEqual(e2eEnv(cfg({ e2e: { maxRuns: 2, workers: 3, maxMinutes: 10 } })), ["-e", "FACTORY_E2E_MAX_RUNS=2", "-e", "FACTORY_E2E_WORKERS=3", "-e", "FACTORY_E2E_MAX_MINUTES=10"]);
+});
+
+// Nachgebautes Playwright: schreibt seine Argumente in eine Datei und bleibt kurz am Leben
+const fakePlaywright = () => {
+  const d = tmp();
+  const dir = join(d, "node_modules", "@playwright", "test");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "cli.js"), `require("node:fs").appendFileSync(process.env.OUT, JSON.stringify({ args: process.argv.slice(2), at: Date.now() }) + "\\n"); setTimeout(() => {}, Number(process.env.HOLD_MS || 0));`);
+  return { d, cli: join(dir, "cli.js"), out: join(d, "out.jsonl"), queue: join(import.meta.dirname, "..", "image", "e2e-queue.cjs") };
+};
+const fakeEnv = (f: ReturnType<typeof fakePlaywright>, extra: Record<string, string> = {}) =>
+  ({ ...process.env, NODE_OPTIONS: `--require=${f.queue}`, FACTORY_E2E_LOCK_DIR: join(f.d, "locks"), OUT: f.out, FACTORY_E2E_SLOT: "", ...extra });
+const outLines = (f: ReturnType<typeof fakePlaywright>) => readFileSync(f.out, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+test("e2e-queue: begrenzt die Browser pro Lauf, lässt kleinere Angaben und andere Befehle in Ruhe", () => {
+  const f = fakePlaywright();
+  const run = (args: string[]) => spawnSync(process.execPath, [f.cli, ...args], { env: fakeEnv(f), encoding: "utf8" });
+  assert.match(run(["test", "--trace", "off"]).stderr, /Platz 1 von 1, 2 Browser/);
+  run(["test", "--workers=8", "a.spec.ts"]);
+  run(["test", "-j", "1"]);
+  assert.equal(run(["show-report"]).stderr, "");
+  assert.equal(run(["test", "--list"]).stderr, "");
+  assert.deepEqual(outLines(f).map((l) => l.args), [
+    ["test", "--trace", "off", "--workers=2"], ["test", "a.spec.ts", "--workers=2"], ["test", "--workers=1"], ["show-report"], ["test", "--list"],
+  ]);
+});
+
+test("e2e-queue: zweiter Testlauf wartet, bis der erste fertig ist; nach hartem Abbruch ist der Platz sofort frei", async () => {
+  const f = fakePlaywright();
+  const start = (holdMs: number, extra: Record<string, string> = {}) => {
+    const p = spawn(process.execPath, [f.cli, "test"], { env: fakeEnv(f, { HOLD_MS: String(holdMs), ...extra }) });
+    let err = ""; p.stderr.on("data", (c) => { err += c; });
+    return { p, err: () => err, done: new Promise<void>((r) => p.on("exit", () => r())) };
+  };
+  const first = start(3000);
+  await new Promise((r) => setTimeout(r, 800));
+  const second = start(0);
+  await Promise.all([first.done, second.done]);
+  assert.match(second.err(), /Warte auf freien Platz für Browser-Tests/);
+  const [a, b] = outLines(f);
+  assert.ok(b.at - a.at >= 2500, `zweiter Lauf startete nach ${b.at - a.at} ms, also nicht erst nach dem ersten`);
+
+  const stuck = start(60_000);
+  await new Promise((r) => setTimeout(r, 800));
+  stuck.p.kill("SIGKILL"); await stuck.done;
+  const t = Date.now();
+  const after = start(0); await after.done;
+  assert.doesNotMatch(after.err(), /Warte auf/);
+  assert.ok(Date.now() - t < 2000);
+
+  // Ein hängender Lauf gibt den Platz nach der Zeitgrenze von selbst ab
+  const hung = start(60_000, { FACTORY_E2E_MAX_MINUTES: "0.02" });
+  const t2 = Date.now(); await hung.done;
+  assert.match(hung.err(), /Minuten beendet/);
+  assert.ok(Date.now() - t2 < 8000);
 });

@@ -21,6 +21,8 @@ export type Config = {
   image: string;
   dataDir: string;
   containerMemory: string;
+  /** Browser-Tests (Playwright) im Job-Container: wie viele Testläufe gleichzeitig, wie viele Browser pro Lauf und nach wie vielen Minuten ein Lauf beendet wird. Weitere Läufe warten. */
+  e2e?: { maxRuns?: number; workers?: number; maxMinutes?: number };
   /** Wie oft die Abnahme zurück in die Entwicklung geben darf. Danach entscheidet der Mensch. */
   maxReworks: number;
   /** GitHub-Nutzer, deren Kommentare die Factory als Antwort oder Änderungswunsch annimmt (zusätzlich zum eigenen Login) */
@@ -290,6 +292,8 @@ async function syncBoard(cfg: Config, url: string, status: string, step?: string
 const containerName = (repo: string, n: number) => `sf-${repo.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}-${n}`;
 const jobDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "jobs", `${repo.replace("/", "__")}__${n}`);
 const scenarioDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "scenarios", `${repo.replace("/", "__")}__${n}`);
+/** Grenzen für Browser-Tests, gelesen von /factory/e2e-queue.cjs im Container */
+export const e2eEnv = (cfg: Config) => ["-e", `FACTORY_E2E_MAX_RUNS=${cfg.e2e?.maxRuns ?? 1}`, "-e", `FACTORY_E2E_WORKERS=${cfg.e2e?.workers ?? 2}`, "-e", `FACTORY_E2E_MAX_MINUTES=${cfg.e2e?.maxMinutes ?? 30}`];
 const agentLimits = (cfg: Config) => ["--memory", cfg.containerMemory, "--memory-swap", cfg.containerMemory, "--pids-limit", "4096", "--shm-size", "1g"];
 
 async function listContainers(): Promise<Container[]> {
@@ -394,6 +398,7 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
     "-e", "GH_TOKEN", "-e", authVar, // Werte kommen aus der Umgebung, nicht aus der Kommandozeile
     // Hintergrund-Subagenten nicht nach 10 Minuten abbrechen; das Job-Timeout begrenzt den Lauf.
     "-e", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0",
+    ...e2eEnv(cfg),
     "-v", `${dir}:/work`, ...scenarioMount,
     await imageFor(cfg, repo),
   ], { GH_TOKEN: ghToken });

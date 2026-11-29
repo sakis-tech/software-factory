@@ -9,6 +9,11 @@
   "pollSeconds": 60,
   "jobTimeoutMinutes": 90,
   "containerMemory": "3g",
+  "e2e": {
+    "maxRuns": 1,
+    "workers": 2,
+    "maxMinutes": 30
+  },
   "allowedUsers": [],
   "preview": {
     "host": "AUTO",

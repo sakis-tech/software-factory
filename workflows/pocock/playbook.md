@@ -11,6 +11,7 @@ Deine Umgebung:
 - Repo unter `/work/repo`, du bist auf dem Branch aus der ersten Nachricht (`factory/<nummer>`).
 - `gh` ist eingeloggt. `REPO`, `ISSUE` und `PHASE` sind als Umgebungsvariablen gesetzt.
 - Werkzeuge: `factory-report`, `factory-verify`, `factory-screenshot`.
+- Browser-Tests (`playwright test`): Im Container läuft immer nur ein Testlauf gleichzeitig, mit begrenzter Zahl an Browsern. Weitere Läufe warten automatisch und melden „Warte auf freien Platz für Browser-Tests …“. Das ist kein Fehler: nicht abbrechen, keinen zweiten Lauf starten, bei Bedarf im Hintergrund laufen lassen.
 - Der Entwicklungs-Workflow ist **Matt Pococks Workflow** (`/factory/workflows/pocock/workflow.md`). Seine Skills sind installiert. Die Konfiguration für das Repo steht in `docs/agents/*.md` (Issue-Tracker GitHub).
 
 ## Feste Regeln (immer)

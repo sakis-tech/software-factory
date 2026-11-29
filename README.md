@@ -89,12 +89,32 @@ Weil jede Aufgabe denselben Ablauf durchläuft, siehst du so, ob eine Änderung 
 
 ## Zeitlimit und Speicher richtig wählen
 
-Zwei Einstellungen in `/etc/software-factory/config.json` entscheiden, ob große Features durchlaufen. Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nötig.
+Zwei Einstellungen in `/etc/software-factory/config.json` entscheiden, ob große Features durchlaufen (zum Speicher siehe auch „Browser-Tests begrenzen“). Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nötig.
 
 - `jobTimeoutMinutes` (Standard 90): Danach wird ein Lauf hart beendet und steht auf „Fehlgeschlagen“. Ein Feature mit rund 13 Tickets brauchte im Bau knapp 3,5 Stunden. Erfahrungswert: **300**. Das reicht für große Features und stoppt eine echte Endlosschleife trotzdem nach spätestens fünf Stunden.
 - `containerMemory` (Standard 3g): Die Factory baut Tickets mit parallelen Teil-Agenten. Jeder Browser-Testlauf startet einen eigenen Dev-Server. Gemessen bei einem Next.js-Projekt mit 94 Playwright-Tests: 3,5 GB mit 1 Browser, 4,4 GB mit 2, 4,6 GB mit 3. Bei 6 GB hat das System im Lauf 82-mal Prozesse beendet, vor allem den Browser („Target crashed“). Erfahrungswert: **10g** bei 16 GB RAM auf dem Server.
 
 Das Speicherlimit eines laufenden Containers lässt sich ohne Neustart anheben: `docker update --memory 10g --memory-swap 10g <container>`.
+
+## Browser-Tests begrenzen
+
+Teil-Agenten starten ihre Browser-Tests gern gleichzeitig. Jeder Lauf bringt einen eigenen Dev-Server und mehrere Browser mit, zusammen reicht der Speicher des Containers dann nicht. Deshalb läuft im Job-Container immer nur eine feste Zahl an Testläufen gleichzeitig. Jeder weitere wartet und meldet „Warte auf freien Platz für Browser-Tests …“.
+
+Die Zahlen stehen in `/etc/software-factory/config.json` und gelten ab dem nächsten gestarteten Lauf:
+
+```json
+"e2e": { "maxRuns": 1, "workers": 2, "maxMinutes": 30 }
+```
+
+- `maxRuns` (Standard 1): wie viele Testläufe gleichzeitig.
+- `workers` (Standard 2): wie viele Browser pro Testlauf. Eine kleinere Angabe im Aufruf bleibt erhalten, eine größere wird gekürzt.
+- `maxMinutes` (Standard 30): Danach wird ein Testlauf beendet, damit ein hängender Lauf den Platz nicht blockiert.
+
+Gemessen bei einem Next.js-Projekt mit 104 Playwright-Tests: Ein Lauf mit 2 Browsern braucht gut 3 Minuten und in der Spitze 5,6 GB. Ein zweiter, gleichzeitig gestarteter Lauf hat 170 Sekunden gewartet und lief dann normal durch. Mit mehr Speicher im Container kann `maxRuns` steigen.
+
+So funktioniert es: Das Job-Image lädt `image/e2e-queue.cjs` über `NODE_OPTIONS` in jeden Node-Prozess. Die Datei tut nur etwas, wenn der Prozess `playwright test` ist, egal ob über `npx`, `npm run` oder direkt gestartet. Der Platz hängt an einer Dateisperre (`flock`) des Testlaufs. Endet er, auch durch Absturz oder Abbruch, ist der Platz sofort frei. Am Ziel-Repo ändert sich nichts.
+
+Grenzen: Die Begrenzung gilt für Playwright unter Node. Andere Test-Werkzeuge (z. B. pytest-playwright) und eigene Browser-Skripte der Abnahme erfasst sie nicht. Setzt ein Projekt `NODE_OPTIONS` in seinen Skripten selbst neu, greift sie für diesen Aufruf nicht.
 
 ## Zusätze (optional)
 
