@@ -1,0 +1,489 @@
+#!/usr/bin/env python3
+"""Factory-Statusseite: liest nur, ändert nichts an der Factory.
+
+Quellen: systemd (Dienste), journalctl (Runner-Ereignisse), Docker (Job-Container),
+/var/lib/software-factory (Job-Ordner, Metriken), gh (Issue-Status).
+Lauscht nur auf 127.0.0.1; erreichbar über `tailscale serve` (nur im Tailnet).
+"""
+import json, os, re, subprocess, threading, time
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+PORT = int(os.environ.get("PORT", "4100"))
+DATA = Path("/var/lib/software-factory")
+CONFIG = Path("/etc/software-factory/config.json")
+HERE = Path(__file__).resolve().parent
+QUIET_WARN = 10 * 60   # so lange ohne Lebenszeichen → "ungewöhnlich still"
+QUIET_HANG = 20 * 60   # so lange ohne Lebenszeichen → "hängt vermutlich"
+
+STATUS_DE = {
+    "new": "Neu", "checking": "In Prüfung", "question": "Rückfrage", "rejected": "Abgelehnt",
+    "approved": "Freigegeben", "working": "In Arbeit", "accepting": "Abnahme", "review": "Review",
+    "done": "Fertig", "failed": "Fehlgeschlagen",
+}
+STEP_DE = {"architecture": "Architektur", "implementing": "Umsetzung", "verifying": "Tests"}
+PHASE_DE = {"check": "Prüfung", "build": "Bau", "accept": "Abnahme"}
+NEEDS_HUMAN = {"question", "rejected", "review", "failed"}
+
+
+def run(cmd, timeout=10):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
+    except Exception:
+        return ""
+
+
+def now():
+    return time.time()
+
+
+def iso_to_ts(s):
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    except Exception:
+        return None
+
+
+def service(name):
+    out = run(["systemctl", "show", name, "--property=ActiveState,SubState,ActiveEnterTimestamp,NRestarts"])
+    props = dict(l.split("=", 1) for l in out.splitlines() if "=" in l)
+    since = None
+    if props.get("ActiveEnterTimestamp"):
+        try:
+            since = datetime.strptime(props["ActiveEnterTimestamp"].rsplit(" ", 1)[0], "%a %Y-%m-%d %H:%M:%S").timestamp()
+        except Exception:
+            pass
+    return {"name": name, "active": props.get("ActiveState") == "active",
+            "state": props.get("SubState", "?"), "since": since, "restarts": int(props.get("NRestarts", "0") or 0)}
+
+
+def runner_events(n=300):
+    events = []
+    for line in run(["journalctl", "-u", "software-factory", "-n", str(n), "-o", "cat", "--no-pager"]).splitlines():
+        try:
+            e = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(e, dict) and "event" in e:
+            e["ts"] = iso_to_ts(e.get("t", ""))
+            events.append(e)
+    return events
+
+
+_issues_cache = {"at": 0, "data": None}
+
+
+def issues(repo):
+    if _issues_cache["data"] is not None and now() - _issues_cache["at"] < 60:
+        return _issues_cache["data"]
+    out = run(["gh", "issue", "list", "-R", repo, "--label", "factory", "--state", "all", "--limit", "30",
+               "--json", "number,title,state,labels,updatedAt,url"], timeout=20)
+    try:
+        data = []
+        for i in json.loads(out):
+            stage = next((l["name"][8:] for l in i["labels"] if l["name"].startswith("factory:")), "new")
+            if i["state"] == "CLOSED":
+                stage = "done"
+            data.append({"number": i["number"], "title": i["title"], "stage": stage,
+                         "stageDe": STATUS_DE.get(stage, stage), "updated": iso_to_ts(i["updatedAt"]), "url": i["url"]})
+        _issues_cache.update(at=now(), data=data)
+    except Exception:
+        pass  # alten Stand behalten
+    return _issues_cache["data"] or []
+
+
+def tail_lines(path, size=400_000):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            end = f.tell()
+            f.seek(max(0, end - size))
+            return f.read().decode("utf-8", "replace").splitlines()[1:]
+    except Exception:
+        return []
+
+
+def short(s, n=110):
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def describe_tool(t):
+    name, inp = t.get("name", "?"), t.get("input") or {}
+    if name == "Bash":
+        return f"Befehl: {short(inp.get('description') or 'Shell-Befehl')}"
+    if name in ("Edit", "Write", "Read", "NotebookEdit"):
+        verb = {"Edit": "Bearbeitet", "Write": "Schreibt", "Read": "Liest", "NotebookEdit": "Bearbeitet"}[name]
+        p = inp.get("file_path", "")
+        return f"{verb}: {p.replace('/work/repo/', '')}"
+    if name in ("Task", "Agent"):
+        return f"Teilaufgabe: {short(inp.get('description') or inp.get('subagent_type') or '')}"
+    if name == "Skill":
+        return f"Skill: {inp.get('skill', '')}"
+    if name == "Monitor":
+        return "Wartet auf einen Hintergrundprozess"
+    return f"Werkzeug: {name}"
+
+
+def last_activity(jsonl):
+    """Letzte erkennbare Aktion des Agenten (ohne Befehlstexte, nur Beschreibungen)."""
+    for line in reversed(tail_lines(jsonl)):
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        if d.get("type") == "assistant":
+            for c in reversed(d.get("message", {}).get("content", []) or []):
+                if c.get("type") == "tool_use":
+                    return describe_tool(c)
+                if c.get("type") == "text" and c.get("text", "").strip():
+                    return "Schreibt: " + short(c["text"])
+        if d.get("type") == "system" and d.get("subtype") == "task_notification":
+            return "Teilaufgabe abgeschlossen"
+    return None
+
+
+# ---- Tickets (Sub-Issues) eines Features: fertig / in Arbeit / offen ----
+# "Fertig" heißt: Der Code des Tickets ist im Branch des Features angekommen (noch nicht abgenommen/gemergt).
+# Quellen: Sub-Issues (GitHub), Commits im Branch factory/<n>, gestartete Teilaufgaben im Job-Protokoll.
+_tickets_cache = {}   # issue -> {"at", "subs"}
+_commits_cache = {}   # issue -> {"at", "commits"}
+_started_cache = {}   # Pfad -> {"offset", "started"}
+TICKET_REF = re.compile(r"ticket\s*#(\d+)", re.I)
+MERGE_REF = re.compile(r"^\s*merge\s+ticket\s*#?(\d+)", re.I)
+MERGED_DIR = Path("/var/lib/factory-status/merged")
+
+
+def merged_load(issue_key):
+    try:
+        return set(json.loads((MERGED_DIR / f"{issue_key}.json").read_text()))
+    except Exception:
+        return set()
+
+
+def merged_add(issue_key, nums):
+    have = merged_load(issue_key)
+    if nums - have:
+        MERGED_DIR.mkdir(parents=True, exist_ok=True)
+        (MERGED_DIR / f"{issue_key}.json").write_text(json.dumps(sorted(have | nums)))
+WORD = re.compile(r"[a-zäöüß0-9]{3,}")
+
+
+def words(text):
+    text = re.sub(r"^\s*(\w+\([^)]*\)|PROJ-\d+(\s*·\s*\d+)?)\s*:\s*", "", text.strip())
+    return set(WORD.findall(text.lower())) - {"proj", "inkl", "und", "mit", "der", "die", "das", "für", "von", "bei"}
+
+
+def sub_issues(repo, n):
+    c = _tickets_cache.get(n)
+    if c and now() - c["at"] < 300:
+        return c["subs"]
+    out = run(["gh", "api", f"repos/{repo}/issues/{n}/sub_issues?per_page=100"], timeout=20)
+    try:
+        subs = [{"number": i["number"], "title": i["title"], "closed": i["state"] == "closed", "url": i["html_url"]}
+                for i in json.loads(out)]
+        _tickets_cache[n] = {"at": now(), "subs": subs}
+        return subs
+    except Exception:
+        return c["subs"] if c else []
+
+
+def branch_commits(repo, n):
+    c = _commits_cache.get(n)
+    if c and now() - c["at"] < 60:
+        return c["commits"]
+    out = run(["gh", "api", f"repos/{repo}/compare/main...factory/{n}?per_page=250",
+               "--jq", "[.commits[] | {m: .commit.message, t: .commit.committer.date}]"], timeout=20)
+    try:
+        commits = [{"head": x["m"].splitlines()[0], "ts": iso_to_ts(x["t"])} for x in json.loads(out)]
+        _commits_cache[n] = {"at": now(), "commits": commits}
+        return commits
+    except Exception:
+        return c["commits"] if c else []
+
+
+def started_tickets(jsonl):
+    """Tickets, für die der Agent eine Teilaufgabe gestartet hat (liest nur neu dazugekommene Zeilen)."""
+    key = str(jsonl)
+    st = _started_cache.setdefault(key, {"offset": 0, "started": {}})
+    try:
+        size = os.path.getsize(jsonl)
+        if size < st["offset"]:
+            st.update(offset=0, started={})
+        with open(jsonl, "rb") as f:
+            f.seek(st["offset"])
+            data = f.read()
+        end = data.rfind(b"\n")
+        if end < 0:
+            return st["started"]
+        st["offset"] += end + 1
+        for line in data[:end].decode("utf-8", "replace").splitlines():
+            if '"tool_use"' not in line:
+                continue
+            try:
+                d = json.loads(line)
+            except Exception:
+                continue
+            if d.get("type") != "assistant" or d.get("parent_tool_use_id"):
+                continue
+            for c in d.get("message", {}).get("content", []) or []:
+                if c.get("type") == "tool_use" and c.get("name") == "Bash":
+                    m = MERGE_REF.search((c.get("input") or {}).get("description", "") or "")
+                    if m:
+                        merged_add(Path(key).parent.name, {int(m.group(1))})
+                if c.get("type") == "tool_use" and c.get("name") in ("Agent", "Task"):
+                    m = TICKET_REF.search((c.get("input") or {}).get("description", ""))
+                    if m:
+                        st["started"].setdefault(int(m.group(1)), iso_to_ts(d.get("timestamp", "")) or now())
+    except Exception:
+        pass
+    return st["started"]
+
+
+def tickets(repo, issue):
+    n, stage = issue["number"], issue["stage"]
+    if stage in ("new", "checking", "question", "rejected"):
+        return None
+    subs = sub_issues(repo, n)
+    if not subs:
+        return None
+    all_done = stage in ("accepting", "review", "done")
+    commits = [] if all_done else branch_commits(repo, n)
+    started = {} if all_done else started_tickets(DATA / "jobs" / (repo.replace("/", "__") + f"__{n}") / "claude.jsonl")
+    done_at = {}
+    merged = merged_load(repo.replace("/", "__") + f"__{n}")
+    wsets = {t["number"]: words(t["title"]) for t in subs}
+    for c in commits:
+        if c["head"].lower().startswith("merge") and not TICKET_REF.search(c["head"]):
+            continue
+        m = TICKET_REF.search(c["head"])
+        if m and c["head"].lower().startswith("merge: ticket"):
+            done_at.setdefault(int(m.group(1)), c["ts"])
+            continue
+        cw = words(c["head"])
+        best, score = None, 0
+        for num, tw in wsets.items():
+            common = len(cw & tw)
+            sc = common / max(1, min(len(cw), len(tw)))
+            if common >= 3 and sc > score:
+                best, score = num, sc
+        # nur zuordnen, wenn das Ticket auch gestartet wurde (falls wir das wissen)
+        if best and score >= 0.75 and (not started or best in started):
+            done_at.setdefault(best, c["ts"])
+    items = []
+    for t in sorted(subs, key=lambda x: x["number"]):
+        num = t["number"]
+        if all_done or t["closed"] or num in done_at or num in merged:
+            state = "done"
+        elif num in started:
+            state = "working"
+        else:
+            state = "open"
+        title = re.sub(r"^\s*PROJ-\d+(\s*·\s*\d+)?\s*:\s*", "", t["title"])
+        items.append({"number": num, "title": title, "state": state, "url": t["url"],
+                      "at": done_at.get(num) if state == "done" else started.get(num) if state == "working" else None})
+    return {"issue": n, "total": len(items), "done": sum(i["state"] == "done" for i in items),
+            "working": sum(i["state"] == "working" for i in items), "items": items}
+
+
+
+def container_state(name):
+    out = run(["docker", "inspect", "--format", "{{json .State}}", name])
+    try:
+        st = json.loads(out)
+        return {"running": st.get("Running", False), "started": iso_to_ts(st.get("StartedAt", "")[:26] + "Z")}
+    except Exception:
+        return None
+
+
+def cpu_percent(name):
+    out = run(["docker", "stats", "--no-stream", "--format", "{{.CPUPerc}}", name], timeout=15).strip()
+    try:
+        return float(out.rstrip("%"))
+    except ValueError:
+        return None
+
+
+def jobs(repo):
+    res = []
+    prefix = repo.replace("/", "__") + "__"
+    for d in sorted((DATA / "jobs").glob(prefix + "*")):
+        try:
+            n = int(d.name[len(prefix):])
+        except ValueError:
+            continue
+        cname = "sf-" + repo.replace("/", "-") + f"-{n}"
+        cs = container_state(cname)
+        st = {}
+        try:
+            st = json.loads((d / "status.json").read_text())
+        except Exception:
+            pass
+        mtimes = [p.stat().st_mtime for p in (d / "claude.jsonl", d / "status.json", d / "claude.err") if p.exists()]
+        res.append({
+            "issue": n, "container": cname, "running": bool(cs and cs["running"]),
+            "started": cs["started"] if cs else None,
+            "lastSign": max(mtimes) if mtimes else None,
+            "status": st.get("status"), "step": st.get("step"), "stepDe": STEP_DE.get(st.get("step"), st.get("step")),
+            "phase": st.get("phase"), "phaseDe": PHASE_DE.get(st.get("phase"), st.get("phase")),
+            "summary": st.get("summary"), "question": st.get("question"),
+            "activity": last_activity(d / "claude.jsonl"),
+            "cpu": cpu_percent(cname) if cs and cs["running"] else None,
+        })
+    return res
+
+
+def today_metrics():
+    start = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+    runs, cost, failed = 0, 0.0, 0
+    for line in tail_lines(DATA / "metrics.jsonl", 200_000):
+        try:
+            m = json.loads(line)
+        except Exception:
+            continue
+        ts = iso_to_ts(m.get("t", ""))
+        if ts and ts >= start:
+            runs += 1
+            cost += m.get("costUsd") or 0
+            failed += m.get("status") == "failed"
+    return {"runs": runs, "costUsd": round(cost, 2), "failed": failed}
+
+
+EVENT_DE = {
+    "runner:started": "Factory gestartet", "job:started": "Lauf gestartet", "job:finished": "Lauf beendet",
+    "job:done": "Feature fertig (gemergt)", "job:stopped": "Lauf gestoppt", "preview:started": "Vorschau gestartet",
+    "preview:stopped": "Vorschau gestoppt", "repo:error": "GitHub-Fehler", "board:sync-error": "Board-Fehler",
+    "image:building": "Baut Job-Image", "image:built": "Job-Image fertig",
+}
+
+
+def timeline(events):
+    out = []
+    for e in events:
+        if e["event"] not in EVENT_DE:
+            continue
+        txt = EVENT_DE[e["event"]]
+        if e.get("issue"):
+            txt += f" · #{e['issue']}"
+        if e.get("phase"):
+            txt += f" · {PHASE_DE.get(e['phase'], e['phase'])}"
+        if e.get("mode") and e["mode"] != "new":
+            txt += f" ({e['mode']})"
+        if e["event"] == "job:finished":
+            txt += f" → {STATUS_DE.get(e.get('status'), e.get('status'))}"
+            if e.get("minutes") is not None:
+                txt += f", {e['minutes']} Min"
+        bad = e["event"] in ("repo:error", "board:sync-error") or (e["event"] == "job:finished" and e.get("status") == "failed")
+        out.append({"ts": e["ts"], "text": txt, "bad": bad, "detail": short(e.get("problem") or e.get("error") or "", 200)})
+    return out[-15:][::-1]
+
+
+def build_status():
+    cfg = {}
+    try:
+        cfg = json.loads(CONFIG.read_text())
+    except Exception:
+        pass
+    repo = (cfg.get("repos") or [""])[0]
+    timeout_min = cfg.get("jobTimeoutMinutes", 90)
+    t = now()
+
+    runner, lead, remote = service("software-factory"), service("factory-lead"), service("claude-remote")
+    events = runner_events()
+    iss = issues(repo)
+    js = jobs(repo)
+    running = [j for j in js if j["running"]]
+    gh_errors = [e for e in events if e["event"] == "repo:error" and e["ts"] and t - e["ts"] < 5 * 60]
+    waiting = [i for i in iss if i["stage"] in NEEDS_HUMAN]
+
+    level, title, detail = "ok", "", ""
+    if not runner["active"]:
+        level, title, detail = "bad", "Factory läuft nicht", "Der Dienst software-factory ist gestoppt oder abgestürzt."
+    elif running:
+        j = running[0]
+        quiet = t - (j["lastSign"] or j["started"] or t)
+        elapsed = t - (j["started"] or t)
+        what = f"#{j['issue']} · {j['phaseDe'] or 'Lauf'}" + (f" · {j['stepDe']}" if j.get("stepDe") and j.get("phase") == "build" else "")
+        busy = (j.get("cpu") or 0) >= 5
+        if quiet >= QUIET_WARN and busy:
+            level, title = "ok", "Arbeitet (still)"
+            detail = f"{what}: seit {int(quiet // 60)} Min keine Ausgabe, aber der Container rechnet ({j['cpu']:.0f} % CPU) – vermutlich laufen Tests."
+        elif quiet >= QUIET_HANG:
+            level, title = "bad", "Hängt vermutlich"
+            detail = f"{what}: seit {int(quiet // 60)} Min kein Lebenszeichen und kaum CPU-Last."
+        elif quiet >= QUIET_WARN:
+            level, title = "warn", "Ungewöhnlich still"
+            detail = f"{what}: seit {int(quiet // 60)} Min keine Ausgabe (kann bei langen Tests normal sein)."
+        elif elapsed > timeout_min * 60 * 0.85:
+            level, title = "warn", "Arbeitet – kurz vor Zeitlimit"
+            detail = f"{what}: läuft seit {int(elapsed // 60)} von max. {timeout_min} Min."
+        else:
+            level, title, detail = "ok", "Arbeitet", what
+    elif waiting:
+        i = waiting[0]
+        level, title = "wait", "Wartet auf dich"
+        detail = f"#{i['number']} {i['title']}: {i['stageDe']}"
+    else:
+        level, title, detail = "idle", "Leerlauf", "Kein Feature in Arbeit."
+    if gh_errors and level in ("ok", "idle", "wait"):
+        level, title = "warn", title + " – GitHub gestört"
+        detail += " Die Factory erreicht GitHub gerade nicht."
+
+    tix = []
+    for i in iss[:10]:
+        try:
+            tk = tickets(repo, i)
+        except Exception:
+            tk = None
+        if tk and i["stage"] != "done":
+            tix.append(tk)
+
+    return {
+        "tickets": tix,
+        "now": t, "level": level, "title": title, "detail": detail, "repo": repo,
+        "timeoutMin": timeout_min, "quietWarnMin": QUIET_WARN // 60, "quietHangMin": QUIET_HANG // 60,
+        "services": [runner, lead, remote], "jobs": js, "issues": iss[:10],
+        "timeline": timeline(events), "today": today_metrics(),
+        "project": cfg.get("project"),
+    }
+
+
+_cache = {"at": 0, "data": None}
+_lock = threading.Lock()
+
+
+def cached_status():
+    with _lock:
+        if _cache["data"] is None or now() - _cache["at"] > 10:
+            _cache.update(at=now(), data=build_status())
+        return _cache["data"]
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, code, body, ctype):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in ("/", "/index.html"):
+            self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        elif path == "/api/status":
+            try:
+                self.send(200, json.dumps(cached_status()).encode(), "application/json")
+            except Exception as e:
+                self.send(500, json.dumps({"error": str(e)}).encode(), "application/json")
+        else:
+            self.send(404, b"not found", "text/plain")
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

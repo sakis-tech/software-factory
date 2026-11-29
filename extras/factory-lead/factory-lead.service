@@ -1,0 +1,19 @@
+[Unit]
+Description=Factory-Leitung: Factory-Issues beobachten und Projektleiter-Chats starten
+After=network-online.target software-factory.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile=/etc/software-factory/factory-lead.env
+WorkingDirectory=/opt/software-factory
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/root/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/opt/software-factory/extras/factory-lead/watch.sh
+KillMode=process
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

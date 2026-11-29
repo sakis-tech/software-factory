@@ -87,6 +87,39 @@ factory-stats --tage 7   # letzte Woche
 
 Weil jede Aufgabe denselben Ablauf durchläuft, siehst du so, ob eine Änderung am Playbook, an den Skills oder am Modell etwas bringt: Laufzeit pro Aufgabe, Anteil Rückfragen, wie oft die Abnahme beim ersten Mal besteht.
 
+## Zeitlimit und Speicher richtig wählen
+
+Zwei Einstellungen in `/etc/software-factory/config.json` entscheiden, ob große Features durchlaufen. Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nötig.
+
+- `jobTimeoutMinutes` (Standard 90): Danach wird ein Lauf hart beendet und steht auf „Fehlgeschlagen“. Ein Feature mit rund 13 Tickets brauchte im Bau knapp 3,5 Stunden. Erfahrungswert: **300**. Das reicht für große Features und stoppt eine echte Endlosschleife trotzdem nach spätestens fünf Stunden.
+- `containerMemory` (Standard 3g): Die Factory baut Tickets mit parallelen Teil-Agenten. Jeder Browser-Testlauf startet einen eigenen Dev-Server. Gemessen bei einem Next.js-Projekt mit 94 Playwright-Tests: 3,5 GB mit 1 Browser, 4,4 GB mit 2, 4,6 GB mit 3. Bei 6 GB hat das System im Lauf 82-mal Prozesse beendet, vor allem den Browser („Target crashed“). Erfahrungswert: **10g** bei 16 GB RAM auf dem Server.
+
+Das Speicherlimit eines laufenden Containers lässt sich ohne Neustart anheben: `docker update --memory 10g --memory-swap 10g <container>`.
+
+## Zusätze (optional)
+
+Unter `extras/` liegen zwei Helfer, die nur lesen bzw. Chats starten. Den Runner selbst ändern sie nicht.
+
+**Statusseite** (`extras/factory-status/`): Zeigt am Handy oder Rechner, ob die Factory arbeitet, hängt oder auf dich wartet, mit den Tickets je Feature (fertig / in Arbeit / offen). Ein Python-Server ohne Abhängigkeiten auf `127.0.0.1:4100`. Er liest `systemctl`, `journalctl`, `docker` und `gh`.
+
+```bash
+cp extras/factory-status/factory-status.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now factory-status
+tailscale serve --bg --https=8443 http://127.0.0.1:4100   # nur im eigenen Tailnet erreichbar
+```
+
+Ampel: Runner aus → rot. Lauf ohne neue Ausgabe ≥ 10 min → gelb, ≥ 20 min → rot, außer der Container rechnet noch (CPU ≥ 5 %). Kein Lauf, aber ein Issue in Rückfrage/Review/Fehler → „Wartet auf dich“. Ein Ticket gilt als fertig, wenn der Haupt-Agent es per „Merge ticket N“ übernommen hat oder ein Commit zum Ticket-Titel passt. Übernommene Tickets merkt sich die Seite in `/var/lib/factory-status/merged/`, damit sie auch nach einem neuen Lauf stimmen.
+
+**Factory-Wächter** (`extras/factory-lead/`): Prüft jede Minute die Factory-Issues. Kommt ein Issue in Rückfrage, Fehler, Ablehnung oder Review, startet er einen Claude-Chat als Projektleitung, der per Remote Control in der Claude-App erscheint. Ist das Issue erledigt, beendet er dessen Chats.
+
+```bash
+cp extras/factory-lead/factory-lead.env.example /etc/software-factory/factory-lead.env   # anpassen
+cp extras/factory-lead/factory-lead.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now factory-lead
+```
+
+Projektbezogene Angaben (Repo, lokaler Klon, Vorschau-Adresse) stehen nur in `factory-lead.env` auf dem Server, nicht im Repo.
+
 ## Das Ziel-Repo
 
 Die Factory liest `.factory/setup.json` im Ziel-Repo:

@@ -1,0 +1,16 @@
+[Unit]
+Description=Factory-Statusseite (nur lesend, Port 4100 auf localhost)
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/software-factory/extras/factory-status
+Environment=HOME=/root
+Environment=PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/bin/python3 /opt/software-factory/extras/factory-status/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

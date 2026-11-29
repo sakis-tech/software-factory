@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111418">
+<title>Factory-Status</title>
+<link rel="icon" id="fav" href="data:,">
+<style>
+:root {
+  --bg: #f4f5f7; --card: #ffffff; --text: #16191d; --muted: #646b75; --line: #e3e6ea;
+  --ok: #1f9d55; --warn: #c98a04; --bad: #d23c3c; --wait: #2f6fd6; --idle: #7a828c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --card: #1a1e24; --text: #e8eaed; --muted: #9aa2ad; --line: #2a3038;
+    --ok: #3cc47a; --warn: #e5a823; --bad: #f06565; --wait: #5d93f0; --idle: #8b939d;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+main { max-width: 760px; margin: 0 auto; display: grid; gap: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+.hero { display: flex; gap: 14px; align-items: center; border-left: 6px solid var(--c, var(--idle)); }
+.dot { width: 18px; height: 18px; border-radius: 50%; background: var(--c, var(--idle)); flex: none; }
+.hero.ok .dot { animation: pulse 2s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 60%, transparent); } 70% { box-shadow: 0 0 0 12px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+.hero h1 { margin: 0; font-size: 24px; line-height: 1.2; }
+.hero p { margin: 4px 0 0; color: var(--muted); }
+.ok { --c: var(--ok); } .warn { --c: var(--warn); } .bad { --c: var(--bad); } .wait { --c: var(--wait); } .idle { --c: var(--idle); }
+.meta { font-size: 12px; color: var(--muted); text-align: center; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
+.kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); align-items: baseline; }
+.row:first-of-type { border-top: 0; padding-top: 0; }
+.row .r { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); font-weight: 600; white-space: nowrap; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 10px; }
+.bar > div { height: 100%; background: var(--c, var(--ok)); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: center; }
+.stats b { display: block; font-size: 20px; }
+.stats span { font-size: 12px; color: var(--muted); }
+.tl .detail { display: block; color: var(--bad); font-size: 13px; }
+a { color: var(--wait); }
+.grid2 { display: grid; gap: 14px; }
+#tickets { display: grid; gap: 14px; } #tickets:empty { display: none; }
+.tk { display: grid; grid-template-columns: 1.4em 1fr max-content; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); align-items: baseline; }
+.tk:first-of-type { border-top: 0; }
+.tk .ic { color: var(--c); font-weight: 700; text-align: center; }
+.tk.open { color: var(--muted); }
+.tk .r { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.sum { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; margin-bottom: 4px; }
+.sum b { font-size: 18px; }
+.note { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
+@media (min-width: 720px) { .grid2 { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <section class="card hero idle" id="hero">
+    <div class="dot"></div>
+    <div><h1 id="title">Lade …</h1><p id="detail"></p></div>
+  </section>
+
+  <section class="card" id="jobCard" hidden>
+    <h2>Aktueller Lauf</h2>
+    <dl class="kv" id="job"></dl>
+    <div class="bar" id="barWrap"><div id="bar"></div></div>
+  </section>
+
+  <div id="tickets"></div>
+
+  <div class="grid2">
+    <section class="card"><h2>Features</h2><div id="issues"></div></section>
+    <section class="card"><h2>Dienste</h2><div id="services"></div></section>
+  </div>
+
+  <section class="card"><h2>Heute</h2><div class="stats" id="today"></div></section>
+
+  <section class="card tl"><h2>Letzte Ereignisse</h2><div id="timeline"></div></section>
+
+  <p class="meta" id="meta"></p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const ago = (ts, now) => {
+  if (!ts) return "–";
+  const s = Math.max(0, Math.round(now - ts));
+  if (s < 60) return `vor ${s} s`;
+  if (s < 3600) return `vor ${Math.floor(s / 60)} Min`;
+  if (s < 86400) return `vor ${Math.floor(s / 3600)} Std ${Math.floor((s % 3600) / 60)} Min`;
+  return `vor ${Math.floor(s / 86400)} Tg`;
+};
+const dur = (sec) => sec < 3600 ? `${Math.floor(sec / 60)} Min` : `${Math.floor(sec / 3600)} Std ${Math.floor((sec % 3600) / 60)} Min`;
+const clock = (ts) => ts ? new Date(ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "";
+const stageLevel = { working: "ok", accepting: "ok", checking: "ok", approved: "idle", new: "idle", done: "idle",
+  question: "wait", review: "wait", rejected: "bad", failed: "bad" };
+const SERVICE_DE = { "software-factory": "Factory (Runner)", "factory-lead": "Factory-Wächter", "claude-remote": "Claude Remote Control" };
+const COLORS = { ok: "#1f9d55", warn: "#c98a04", bad: "#d23c3c", wait: "#2f6fd6", idle: "#7a828c" };
+let lastOk = 0;
+
+function favicon(level) {
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='7' fill='${COLORS[level]}'/></svg>`;
+  $("fav").href = "data:image/svg+xml," + encodeURIComponent(svg);
+}
+
+function render(d) {
+  const now = d.now;
+  $("hero").className = `card hero ${d.level}`;
+  $("title").textContent = d.title;
+  $("detail").textContent = d.detail;
+  document.title = `${{ ok: "🟢", warn: "🟡", bad: "🔴", wait: "🔵", idle: "⚪" }[d.level]} ${d.title} · Factory`;
+  favicon(d.level);
+
+  const j = d.jobs.find((x) => x.running);
+  $("jobCard").hidden = !j;
+  if (j) {
+    const elapsed = now - (j.started || now), quiet = now - (j.lastSign || now);
+    const qlvl = quiet >= d.quietHangMin * 60 ? "bad" : quiet >= d.quietWarnMin * 60 ? "warn" : "ok";
+    $("job").innerHTML = `
+      <dt>Feature</dt><dd>#${j.issue} ${esc((d.issues.find((i) => i.number === j.issue) || {}).title || "")}</dd>
+      <dt>Phase</dt><dd>${esc(j.phaseDe || "–")}${j.phase === "build" && j.stepDe ? " · " + esc(j.stepDe) : ""}</dd>
+      ${j.summary ? `<dt>Stand</dt><dd>${esc(j.summary)}</dd>` : ""}
+      <dt>Zuletzt</dt><dd>${esc(j.activity || "–")}</dd>
+      <dt>Lebenszeichen</dt><dd><span class="pill ${qlvl}">${ago(j.lastSign, now)}</span></dd>
+      <dt>CPU</dt><dd>${j.cpu == null ? "–" : j.cpu.toFixed(0) + " %"}</dd>
+      <dt>Laufzeit</dt><dd>${dur(elapsed)} von max. ${d.timeoutMin} Min</dd>`;
+    const pct = Math.min(100, (elapsed / (d.timeoutMin * 60)) * 100);
+    $("bar").style.width = pct + "%";
+    $("barWrap").className = "bar " + (pct > 85 ? "warn" : "ok");
+  }
+
+  const TK = { done: ["ok", "✓", "fertig"], working: ["wait", "●", "in Arbeit"], open: ["idle", "○", "offen"] };
+  $("tickets").innerHTML = (d.tickets || []).map((t) => {
+    const f = d.issues.find((i) => i.number === t.issue) || {};
+    return `<section class="card"><h2>Tickets · #${t.issue} ${esc(f.title || "")}</h2>
+      <div class="sum"><span><b>${t.done} von ${t.total}</b> fertig${t.working ? ` · ${t.working} in Arbeit` : ""}</span></div>
+      <div class="bar ok"><div style="width:${t.total ? (t.done / t.total) * 100 : 0}%"></div></div>
+      <div style="margin-top:10px">${t.items.map((i) => `
+        <div class="tk ${TK[i.state][0]} ${i.state}"><span class="ic">${TK[i.state][1]}</span>
+        <span><a href="${esc(i.url)}" target="_blank" rel="noopener">#${i.number}</a> ${esc(i.title)}</span>
+        <span class="r">${TK[i.state][2]}${i.at && i.state === "done" ? " " + clock(i.at) : ""}</span></div>`).join("")}</div>
+      <p class="note">„Fertig“ heißt: Der Code ist im Branch des Features. Abgenommen und gemergt wird erst am Ende das ganze Feature. Die Zuordnung liest die Seite aus den Commits der Factory ab.</p>
+    </section>`;
+  }).join("");
+
+  $("issues").innerHTML = d.issues.length ? d.issues.map((i) => `
+    <div class="row"><span><a href="${esc(i.url)}" target="_blank" rel="noopener">#${i.number}</a> ${esc(i.title)}</span>
+    <span class="pill ${stageLevel[i.stage] || "idle"}">${esc(i.stageDe)}</span></div>`).join("") : `<p class="meta">Noch keine Features.</p>`;
+
+  $("services").innerHTML = d.services.map((s) => `
+    <div class="row"><span>${esc(SERVICE_DE[s.name] || s.name)}</span>
+    <span class="r"><span class="pill ${s.active ? "ok" : "bad"}">${s.active ? "läuft" : "aus"}</span> ${s.active && s.since ? "seit " + ago(s.since, now).replace("vor ", "") : ""}</span></div>`).join("");
+
+  $("today").innerHTML = `<div><b>${d.today.runs}</b><span>Läufe</span></div>
+    <div><b>${d.today.failed}</b><span>fehlgeschlagen</span></div>
+    <div><b>${d.today.costUsd.toLocaleString("de-DE", { minimumFractionDigits: 2 })} $</b><span>Kosten (Listenpreis)</span></div>`;
+
+  $("timeline").innerHTML = d.timeline.length ? d.timeline.map((e) => `
+    <div class="row"><span>${e.bad ? "⚠️ " : ""}${esc(e.text)}${e.detail ? `<span class="detail">${esc(e.detail)}</span>` : ""}</span>
+    <span class="r">${clock(e.ts)}</span></div>`).join("") : `<p class="meta">Keine Ereignisse.</p>`;
+}
+
+async function tick() {
+  try {
+    const r = await fetch("api/status", { cache: "no-store" });
+    if (!r.ok) throw new Error(r.status);
+    render(await r.json());
+    lastOk = Date.now();
+    $("meta").textContent = `Aktualisiert ${new Date().toLocaleTimeString("de-DE")} · alle 15 s`;
+  } catch (e) {
+    $("meta").textContent = `⚠️ Statusseite nicht erreichbar – letzter Stand ${lastOk ? new Date(lastOk).toLocaleTimeString("de-DE") : "nie"}`;
+    if (!lastOk) { $("hero").className = "card hero bad"; $("title").textContent = "Keine Verbindung"; $("detail").textContent = "Ist Tailscale am Gerät an?"; }
+  }
+}
+tick();
+setInterval(tick, 15000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+</script>
+</body>
+</html>
