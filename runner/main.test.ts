@@ -346,5 +346,28 @@ test("factory-report done: legt die Fertig-Meldung an, lehnt aber bei offenen Ä
   assert.throws(() => lstatSync(join(work2, "step-done")));
   git("add", "."); git("commit", "-q", "-m", "b");
   assert.equal(run2(["done", "fertig"]).status, 0);
-});
 
+  // Ein fertiges, aber nicht gemergtes Ticket: Meldung abgelehnt, bis es übernommen oder bewusst gelöscht ist
+  git("branch", "-m", "factory/7");
+  git("checkout", "-q", "-b", "ticket-1"); writeFileSync(join(repo, "c.txt"), "ticket"); git("add", "."); git("commit", "-q", "-m", "c");
+  git("checkout", "-q", "factory/7");
+  const unmerged = run2(["done", "fertig"]);
+  assert.equal(unmerged.status, 2);
+  assert.match(unmerged.stderr, /ticket-1/);
+  git("merge", "-q", "ticket-1");
+  assert.equal(run2(["done", "fertig"]).status, 0);
+
+  // Ein übrig gebliebener Worktree eines Teil-Agenten: abgelehnt, bis er entfernt ist
+  const wt = join(work2, "wt-2");
+  git("worktree", "add", "-q", "-b", "ticket-2", wt);
+  const left = run2(["done", "fertig"]);
+  assert.equal(left.status, 2);
+  assert.match(left.stderr, /Worktrees von Teil-Agenten/);
+  git("worktree", "remove", wt);
+  assert.equal(run2(["done", "fertig"]).status, 0);
+
+  // Falscher Branch ausgecheckt: abgelehnt
+  const wrong = spawnSync("bash", [report, "done", "fertig"], { env: { ...process.env, FACTORY_WORK: work2, BRANCH: "factory/99" }, encoding: "utf8" });
+  assert.equal(wrong.status, 2);
+  assert.match(wrong.stderr, /nicht der Branch factory\/99/);
+});

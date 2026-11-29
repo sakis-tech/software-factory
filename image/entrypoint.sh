@@ -25,13 +25,60 @@ git config --global user.email "${GH_ID}+${GH_LOGIN}@users.noreply.github.com"
 git config --global init.defaultBranch main
 
 cd /work
+FRESH_CLONE=0
 if [ ! -d repo/.git ]; then
+  FRESH_CLONE=1
   log "Klone $REPO"
   gh repo clone "$REPO" repo -- --quiet
 fi
 cd repo
 git fetch --quiet origin
 DEFAULT_BRANCH=$(gh repo view "$REPO" --json defaultBranchRef --jq .defaultBranchRef.name)
+
+# Sicherung vor dem Zurücksetzen: Ein früherer Bau-Lauf kann hart beendet worden sein (Zeitlimit, Absturz).
+# Was er lokal hinterlassen hat, wird erst gesichert und auf GitHub hochgeladen, damit nichts verloren geht
+# und der neue Lauf dort weitermacht. Die Hinweise dazu landen im Auftrag (/work/prompt.md).
+rescue_previous_work() {
+  local notes="" wt wb ts ahead rescue others
+  ts=$(date -u +%Y%m%d-%H%M%S)
+  git worktree prune >/dev/null 2>&1 || true
+  # 1. Ungespeicherte Arbeit in jedem Arbeitsordner (Haupt-Ordner und Worktrees der Teil-Agenten) als Commit sichern
+  while read -r wt; do
+    [ -d "$wt" ] || continue
+    # .claude/ bleibt außen vor: Dort liegen die Worktrees der Teil-Agenten und Claude-eigene Dateien, nichts fürs Repo
+    [ -n "$(git -C "$wt" status --porcelain -- . ':(exclude).claude' 2>/dev/null)" ] || continue
+    git -C "$wt" add -A -- . ':(exclude).claude' >/dev/null 2>&1 || continue
+    git -C "$wt" commit --quiet --no-verify -m "factory: Sicherung nicht gespeicherter Arbeit aus einem abgebrochenen Lauf" >/dev/null 2>&1 || continue
+    wb=$(git -C "$wt" symbolic-ref --quiet --short HEAD || true)
+    if [ -z "$wb" ]; then wb="factory-rettung/$ISSUE-$ts-$(basename "$wt")"; git -C "$wt" branch "$wb" HEAD >/dev/null 2>&1 || true; fi
+    notes+="- Nicht gespeicherte Arbeit in \`$wt\` wurde als Commit auf dem Branch \`$wb\` gesichert (Commit „factory: Sicherung …“). Prüfe ihn: Übernimm, was gebraucht wird, und entferne, was nicht ins Repo gehört."$'\n'
+  done < <(git worktree list --porcelain | sed -n 's/^worktree //p')
+  # 2. Den Integrations-Branch auf GitHub bringen, bevor er unten auf den Stand von GitHub gesetzt wird
+  if git show-ref --verify --quiet "refs/heads/$BRANCH"; then
+    if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH"; then ahead=$(git rev-list --count "origin/$BRANCH..$BRANCH"); else ahead=$(git rev-list --count "origin/$DEFAULT_BRANCH..$BRANCH"); fi
+    if [ "${ahead:-0}" -gt 0 ]; then
+      if git push --quiet -u origin "$BRANCH" >/dev/null 2>&1; then
+        git fetch --quiet origin
+        notes+="- $ahead Commit(s) des vorigen Laufs lagen nur lokal und sind jetzt auf \`$BRANCH\` hochgeladen. Du arbeitest auf diesem Stand weiter."$'\n'
+      else
+        rescue="factory-rettung/$ISSUE-$ts"
+        git push --quiet origin "$BRANCH:refs/heads/$rescue" >/dev/null 2>&1 || true
+        git branch "$rescue" "$BRANCH" >/dev/null 2>&1 || true
+        notes+="- $ahead Commit(s) des vorigen Laufs ließen sich nicht direkt auf \`$BRANCH\` hochladen (GitHub hat einen anderen Stand). Sie liegen im Branch \`$rescue\` (lokal und auf GitHub). Übernimm sie zuerst (mergen), bevor du weiterarbeitest."$'\n'
+      fi
+    fi
+    # 3. Branches, deren Arbeit im Integrations-Branch fehlt (z. B. fertige, nicht gemergte Tickets): bleiben lokal erhalten
+    others=$(git branch --no-merged "$BRANCH" --format='%(refname:short)' | grep -vx "$DEFAULT_BRANCH" | paste -sd' ' || true)
+    [ -z "$others" ] || notes+="- Diese lokalen Branches enthalten Arbeit, die in \`$BRANCH\` noch fehlt: $others. Prüfe jeden: übernehmen (mergen) oder bewusst verwerfen (git branch -D)."$'\n'
+  fi
+  if [ -n "$notes" ]; then
+    log "Arbeit aus einem abgebrochenen Lauf gesichert"
+    printf '\n## Gesicherte Arbeit aus dem vorigen, abgebrochenen Lauf\n\nDer vorige Lauf wurde beendet, bevor alles gespeichert und hochgeladen war. Die Factory hat nichts gelöscht:\n\n%s\nKümmere dich zuerst darum, dann mach mit dem Auftrag weiter.\n' "$notes" >> /work/prompt.md
+  fi
+}
+if [ "$PHASE" = "build" ] && [ "$FRESH_CLONE" = "0" ]; then
+  rescue_previous_work || log "Sicherung der Arbeit aus dem vorigen Lauf fehlgeschlagen, der Lauf startet trotzdem"
+fi
 if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
   git checkout --quiet -B "$BRANCH" "origin/$BRANCH"
   # Die Abnahme startet immer mit genau dem gepushten Stand, ohne Reste früherer Läufe

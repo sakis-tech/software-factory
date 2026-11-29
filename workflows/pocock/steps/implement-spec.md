@@ -17,7 +17,7 @@ Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Ticke
 
 1. **Alle Teil-Agenten sind zurück.** Jeder Subagent, den du gestartet hast, hat sein Ergebnis geliefert, und es ist verarbeitet. Arbeitet oder wartet noch einer, ist der Schritt nicht fertig: Warte auf ihn oder stoppe ihn bewusst.
 2. **Keine eigenen Hintergrund-Befehle mehr.** Beende alles, was du im Hintergrund gestartet hast (Dev-Server, Warteschleifen, Monitore), und starte nichts Neues.
-3. **Alles ist committet und gepusht**, Worktrees der Teil-Agenten sind aufgeräumt (`git status` zeigt nichts mehr).
+3. **Alles ist im Branch `factory/$ISSUE`, committet und gepusht.** Jeder Ticket-Branch ist gemergt, jeder Worktree der Teil-Agenten ist entfernt, `git status` zeigt nichts mehr. Das Werkzeug prüft genau das und lehnt die Meldung sonst ab.
 4. **Erst dann melden:** `factory-report done "<ein Satz, was fertig ist>"`. Lehnt das Werkzeug ab, behebe den genannten Grund und melde erneut.
 5. Danach nichts mehr starten. Schreibe nur noch deine Schlussantwort.
 

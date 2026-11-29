@@ -128,10 +128,20 @@ Eine Wartegrenze (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) löst das nicht: Sie w
 Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
 
 - Jeder Endstand (`approved`, `question`, `rejected`, `built`, `accepted`, `rework`, `unresolved`, `failed`) schließt den laufenden Schritt.
-- Schritte ohne eigenen Endstand (`/to-tickets`, `/implement-spec`, `/implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug lehnt ab, solange es uncommittete oder nicht gepushte Änderungen gibt.
+- Schritte ohne eigenen Endstand (`/to-tickets`, `/implement-spec`, `/implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug nimmt die Meldung nur an, wenn nachweislich alles auf GitHub liegt: richtiger Branch ausgecheckt, keine Worktrees von Teil-Agenten mehr, keine uncommitteten Änderungen, kein Branch mit Commits, die im Integrations-Branch fehlen, nichts ungepusht. Sonst nennt es den Grund und was zu tun ist.
 - `image/step.sh` startet jeden Claude-Code-Aufruf. Läuft er 3 Minuten nach einer solchen Meldung noch, beendet das Skript ihn und wertet den Schritt als erfolgreich. Ohne Meldung fasst es nichts an: Ein Agent, der noch arbeitet, wird nie auf Verdacht gestoppt.
 
 Was das nicht abdeckt: Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung. Dann greift wie bisher `jobTimeoutMinutes`.
+
+### Nichts geht verloren, wenn ein Bau-Lauf hart endet
+
+Beim Zeitlimit beendet die Factory den Container sofort, der Agent kann nichts mehr speichern. Der Arbeitsordner bleibt aber auf dem Server. Startet der nächste Bau-Lauf für dasselbe Issue, sichert `image/entrypoint.sh` zuerst, was der vorige hinterlassen hat, und setzt erst danach etwas zurück:
+
+- Ungespeicherte Arbeit im Repo und in jedem Worktree wird als Commit „factory: Sicherung …“ festgehalten (ohne `.claude/`).
+- Commits, die nur lokal lagen, werden auf den Branch `factory/<nummer>` hochgeladen. Geht das nicht, landen sie im Branch `factory-rettung/<nummer>-<zeit>`.
+- Branches mit Arbeit, die im Integrations-Branch fehlt, bleiben erhalten.
+
+Der neue Agent findet die Liste unter „Gesicherte Arbeit aus dem vorigen, abgebrochenen Lauf“ in seinem Auftrag und kümmert sich zuerst darum.
 
 ## Zusätze (optional)
 

@@ -35,12 +35,38 @@ WORKDIR="${FACTORY_WORK:-/work}"
 # Schritt fertig melden: ändert weder Status noch Kommentare, schließt nur den laufenden Schritt
 if [ "$STAGE" = "done" ]; then
   [ -n "$SUMMARY" ] || { echo "Zusammenfassung fehlt: factory-report done \"<ein Satz, was fertig ist>\"" >&2; exit 2; }
-  if git -C "$WORKDIR/repo" rev-parse --git-dir >/dev/null 2>&1; then
-    if [ -n "$(git -C "$WORKDIR/repo" status --porcelain)" ]; then
-      echo "Nicht fertig gemeldet: Im Repo gibt es uncommittete Änderungen. Erst committen und pushen (oder verwerfen) und übrige Worktrees aufräumen, dann erneut melden." >&2; exit 2
+  R="$WORKDIR/repo"
+  if git -C "$R" rev-parse --git-dir >/dev/null 2>&1; then
+    refuse() { echo "Nicht fertig gemeldet: $1" >&2; exit 2; }
+    HEAD_BRANCH=$(git -C "$R" symbolic-ref --quiet --short HEAD || true)
+    if [ -n "${BRANCH:-}" ] && [ "$HEAD_BRANCH" != "$BRANCH" ]; then
+      refuse "Im Repo ist nicht der Branch $BRANCH ausgecheckt (sondern: ${HEAD_BRANCH:-kein Branch}). Wechsle zurück auf $BRANCH und stelle sicher, dass dort alles enthalten ist, dann erneut melden."
     fi
-    if git -C "$WORKDIR/repo" rev-parse '@{u}' >/dev/null 2>&1 && [ -n "$(git -C "$WORKDIR/repo" rev-list '@{u}..HEAD')" ]; then
-      echo "Nicht fertig gemeldet: Es gibt Commits, die noch nicht gepusht sind. Erst pushen, dann erneut melden." >&2; exit 2
+    # Arbeitsordner der Teil-Agenten: Was dort noch liegt, ginge beim Beenden des Schritts verloren
+    git -C "$R" worktree prune >/dev/null 2>&1 || true
+    WORKTREES=$(git -C "$R" worktree list --porcelain | sed -n 's/^worktree //p' | tail -n +2)
+    if [ -n "$WORKTREES" ]; then
+      refuse "Es gibt noch Worktrees von Teil-Agenten:
+$WORKTREES
+Prüfe jeden: Ist seine Arbeit vollständig im aktuellen Branch? Dann entferne ihn (git worktree remove <pfad>). Wenn nicht: erst committen und übernehmen (mergen). Danach erneut melden."
+    fi
+    if [ -n "$(git -C "$R" status --porcelain)" ]; then
+      refuse "Im Repo gibt es uncommittete Änderungen:
+$(git -C "$R" status --porcelain | head -n 10)
+Erst committen und pushen (oder bewusst verwerfen), dann erneut melden. Dateien unter .claude/ gehören nie ins Repo: löschen statt committen."
+    fi
+    # Branches mit Commits, die im aktuellen Branch fehlen (z. B. ein fertiges, aber nicht gemergtes Ticket)
+    DEFAULT="${FACTORY_DEFAULT_BRANCH:-}"
+    UNMERGED=$(git -C "$R" branch --no-merged HEAD --format='%(refname:short)' | grep -vxE "${DEFAULT:-main|master}" || true)
+    if [ -n "$UNMERGED" ]; then
+      refuse "Diese Branches enthalten Commits, die im aktuellen Branch fehlen:
+$UNMERGED
+Übernimm ihre Arbeit (mergen). Ist sie schon enthalten (z. B. nach Squash oder Cherry-Pick) oder soll sie bewusst verworfen werden, lösche den Branch mit git branch -D <name>. Danach erneut melden."
+    fi
+    if git -C "$R" rev-parse '@{u}' >/dev/null 2>&1; then
+      [ -z "$(git -C "$R" rev-list '@{u}..HEAD')" ] || refuse "Es gibt Commits, die noch nicht gepusht sind. Erst pushen, dann erneut melden."
+    elif [ -n "${BRANCH:-}" ] && [ -n "$(git -C "$R" rev-list "HEAD" --not --remotes | head -1)" ]; then
+      refuse "Der Branch $BRANCH ist noch nicht auf GitHub (git push -u origin $BRANCH). Erst pushen, dann erneut melden."
     fi
   fi
   date -u +%FT%TZ > "$WORKDIR/step-done"
