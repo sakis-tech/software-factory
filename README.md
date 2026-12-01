@@ -158,7 +158,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:4100   # nur im eigenen Tailn
 
 Ampel: Runner aus → rot. Lauf ohne neue Ausgabe ≥ 10 min → gelb, ≥ 20 min → rot, außer der Container rechnet noch (CPU ≥ 5 %). Kein Lauf, aber ein Issue in Rückfrage/Review/Fehler → „Wartet auf dich“. Ein Ticket gilt als fertig, wenn der Haupt-Agent es per „Merge ticket N“ übernommen hat oder ein Commit zum Ticket-Titel passt. Übernommene Tickets merkt sich die Seite in `/var/lib/factory-status/merged/`, damit sie auch nach einem neuen Lauf stimmen.
 
-**Factory-Wächter** (`extras/factory-lead/`): Prüft jede Minute die Factory-Issues. Kommt ein Issue in Rückfrage, Fehler, Ablehnung oder Review, startet er einen Claude-Chat als Projektleitung, der per Remote Control in der Claude-App erscheint. Beim Review setzt dieser Chat das Feature in `features/INDEX.md` gleich im Branch des PRs auf Approved, damit nur ein Merge nötig ist (kein Extra-PR danach). Ist das Issue erledigt, beendet er dessen Chats.
+**Factory-Wächter** (`extras/factory-lead/`): Prüft jede Minute die Factory-Issues. Kommt ein Issue in Rückfrage, Fehler, Ablehnung oder Review, startet er einen Claude-Chat als Projektleitung, der per Remote Control in der Claude-App erscheint. Beim Review legt dieser Chat im Branch des PRs die Feature-Übersicht `features/PROJ-X-name/README.md` an (Vorlage `features/_vorlage.md` im Projekt, User Stories zum Abhaken; Erweiterungen ergänzen die bestehende) und setzt das Feature in `features/INDEX.md` auf Approved. So ist nur ein Merge nötig, kein Extra-PR danach. Ist das Issue erledigt, beendet er dessen Chats.
 
 ```bash
 cp extras/factory-lead/factory-lead.env.example /etc/software-factory/factory-lead.env   # anpassen
