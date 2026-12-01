@@ -21,6 +21,8 @@ export type Config = {
   image: string;
   dataDir: string;
   containerMemory: string;
+  /** Höchstens so viele CPU-Kerne pro Agent-Container (docker --cpus, z. B. 4 oder 2.5). Standard: keine Grenze */
+  containerCpus?: number;
   /** Browser-Tests (Playwright) im Job-Container: wie viele Testläufe gleichzeitig, wie viele Browser pro Lauf und nach wie vielen Minuten ein Lauf beendet wird. Weitere Läufe warten. */
   e2e?: { maxRuns?: number; workers?: number; maxMinutes?: number };
   /** Wie oft die Abnahme zurück in die Entwicklung geben darf. Danach entscheidet der Mensch. */
@@ -294,7 +296,10 @@ const jobDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "jobs
 const scenarioDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "scenarios", `${repo.replace("/", "__")}__${n}`);
 /** Grenzen für Browser-Tests, gelesen von /factory/e2e-queue.cjs im Container */
 export const e2eEnv = (cfg: Config) => ["-e", `FACTORY_E2E_MAX_RUNS=${cfg.e2e?.maxRuns ?? 1}`, "-e", `FACTORY_E2E_WORKERS=${cfg.e2e?.workers ?? 2}`, "-e", `FACTORY_E2E_MAX_MINUTES=${cfg.e2e?.maxMinutes ?? 30}`];
-const agentLimits = (cfg: Config) => ["--memory", cfg.containerMemory, "--memory-swap", cfg.containerMemory, "--pids-limit", "4096", "--shm-size", "1g"];
+export const agentLimits = (cfg: Config) => [
+  "--memory", cfg.containerMemory, "--memory-swap", cfg.containerMemory, "--pids-limit", "4096", "--shm-size", "1g",
+  ...(cfg.containerCpus && cfg.containerCpus > 0 ? ["--cpus", String(cfg.containerCpus)] : []),
+];
 
 async function listContainers(): Promise<Container[]> {
   const names = (await docker(["ps", "-a", "--filter", "label=software-factory=1", "--format", "{{.Names}}"])).split("\n").filter(Boolean);

@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  buildPrompt, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  agentLimits, buildPrompt, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -19,6 +19,16 @@ const cfg = (extra: Partial<Config> = {}): Config => ({
 });
 const c = (login: string, body: string) => ({ author: { login }, body, createdAt: "2026-11-11T10:00:00Z" });
 const issue = (comments: any[]) => ({ number: 7, title: "T", body: "B", url: "u", labels: [], comments });
+
+// ---------- Grenzen der Agent-Container ----------
+
+test("agentLimits setzt --cpus nur, wenn containerCpus angegeben ist", () => {
+  assert.ok(!agentLimits(cfg()).includes("--cpus"));
+  assert.ok(!agentLimits(cfg({ containerCpus: 0 })).includes("--cpus"));
+  const limits = agentLimits(cfg({ containerCpus: 4 }));
+  assert.equal(limits[limits.indexOf("--cpus") + 1], "4");
+  assert.equal(limits[limits.indexOf("--memory") + 1], "3g");
+});
 
 // ---------- Dateien aus dem Job-Ordner ----------
 

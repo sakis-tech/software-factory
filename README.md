@@ -93,6 +93,7 @@ Zwei Einstellungen in `/etc/software-factory/config.json` entscheiden, ob große
 
 - `jobTimeoutMinutes` (Standard 90): Danach wird ein Lauf hart beendet und steht auf „Fehlgeschlagen“. Ein Feature mit rund 13 Tickets brauchte im Bau knapp 3,5 Stunden. Erfahrungswert: **300**. Das reicht für große Features und stoppt eine echte Endlosschleife trotzdem nach spätestens fünf Stunden.
 - `containerMemory` (Standard 3g): Die Factory baut Tickets mit parallelen Teil-Agenten. Jeder Browser-Testlauf startet einen eigenen Dev-Server. Gemessen bei einem Next.js-Projekt mit 94 Playwright-Tests: 3,5 GB mit 1 Browser, 4,4 GB mit 2, 4,6 GB mit 3. Bei 6 GB hat das System im Lauf 82-mal Prozesse beendet, vor allem den Browser („Target crashed“). Erfahrungswert: **10g** bei 16 GB RAM auf dem Server.
+- `containerCpus` (Standard: keine Grenze): Höchstens so viele CPU-Kerne pro Agent-Container (`docker --cpus`, auch Kommazahlen wie 2.5). Ohne Grenze belegen parallele Tests alle Kerne des Servers (gemessen: 6 von 6 Kernen, ca. 600 %). Mit `4` auf einem 6-Kern-Server bleiben 2 Kerne frei für Vorschau und Bedienung, Wärme und Lüfter bleiben ruhiger; Läufe dauern dafür etwa 1,5-mal so lang (`jobTimeoutMinutes` im Blick behalten).
 
 Das Speicherlimit eines laufenden Containers lässt sich ohne Neustart anheben: `docker update --memory 10g --memory-swap 10g <container>`.
 
