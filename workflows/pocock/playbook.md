@@ -96,5 +96,5 @@ Zwischenstände meldest du in dieser Phase nicht. Am Ende meldest du genau einma
 Die erste Nachricht sagt dir den **Modus**:
 - **Fortsetzung nach Antwort:** Die Antwort ist verbindlich. Setze die gewählte Option um und nichts darüber hinaus.
 - **Änderungswunsch zum offenen PR / Rückgabe aus der Abnahme:** Auf demselben Branch weiterarbeiten, keinen zweiten PR öffnen.
-- **Erneuter Versuch nach Fehler:** Lies den letzten Fehlerkommentar und den Hinweis des Menschen, mach dort weiter. Vorhandene Sub-Issues und Commits weiterverwenden.
+- **Erneuter Versuch nach Fehler:** Lies den letzten Fehlerkommentar und den Hinweis des Menschen, mach dort weiter. Vorhandene Sub-Issues und Commits weiterverwenden. Was schon fertig ist, steht im Branch `factory/<nummer>` (Merges `Merge ticket #…`), nicht im Ticket-Status: Tickets schließen sich erst beim Merge des PRs.
 - Commits auf dem Branch bleiben erhalten. Nie force-pushen.
