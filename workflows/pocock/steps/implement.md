@@ -5,6 +5,7 @@ Du läufst unbeaufsichtigt in der Software Factory, auf dem Branch `factory/$ISS
 - Setze genau das um, auf demselben Branch, mit `/tdd` wo sinnvoll und `/code-review` zum Schluss.
 - Commit und `git push`. Keinen neuen PR öffnen, nie in den Standard-Branch mergen.
 - Den Text des Spec-Issues nie ändern.
+- Teil-Agenten nach Playbook-Regel 10: Sie enden nie mit „ich warte noch“. Kommt das doch, ist der Teil-Agent beendet: Prüfe seinen Stand selbst und mach weiter, statt deinen Zug zum Warten zu beenden.
 - Nie im Chat fragen. Bei echter Unklarheit `factory-report question "…" --question "…"` und beenden.
 
 **Ende dieses Schritts (Pflicht, genau in dieser Reihenfolge):**

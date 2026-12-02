@@ -8,6 +8,7 @@ Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Ticke
 - Arbeite **nur offene Tickets** ab. Bereits erledigte (geschlossene) Tickets nicht erneut umsetzen.
 - Halte dich an `docs/stack.md` und die Stack-Regeln unter `/factory/workflows/starter-kit/stacks/`.
 - Browser-Tests laufen im Container nacheinander: Ein zweiter `playwright test` wartet, bis der erste fertig ist („Warte auf freien Platz für Browser-Tests …“). Gib das jedem Teil-Agenten mit: warten statt abbrechen oder neu starten.
+- **Teil-Agenten (Playbook-Regel 10):** Schreibe jedem in den Auftrag: „Deine Schlussantwort kommt erst, wenn die Tests fertig sind. Lange Testläufe im Vordergrund mit `timeout` bis 600000 ms. Nie mit ‚ich warte noch‘ enden. Nenne am Ende Branch, Commits und Testergebnis.“ Liefert ein Teil-Agent trotzdem „ich warte noch …“, ist er beendet und sein Testlauf abgebrochen: Prüfe seinen Branch selbst (Commits, `git status`, Tests) und mach weiter. Beende deinen Zug nie zum Warten, wenn kein Teil-Agent und kein eigener Hintergrund-Befehl mehr läuft.
 - **Nie mergen in den Standard-Branch.** Kein `gh pr merge`, kein Auto-Merge. Merges zwischen Ticket-Branches und dem Integrations-Branch sind erlaubt.
 - Den Entwurfs-PR **noch nicht** als bereit markieren. Das macht der Abschluss-Schritt nach den Pflicht-Checks.
 - Schließe Tickets nicht von Hand. Sie schließen sich beim Merge des PRs.
