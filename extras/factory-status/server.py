@@ -165,6 +165,23 @@ MERGE_REF = re.compile(r"^\s*merge\s+ticket\s*#?(\d+)", re.I)
 # Agent übernimmt ein Ticket per Befehl, z. B. „git merge --ff-only ticket/107“
 MERGE_CMD = re.compile(r"\bgit\s+merge\b[^\n;&|]*?\bticket/(\d+)", re.I)
 MERGED_DIR = Path("/var/lib/factory-status/merged")
+STARTED_DIR = Path("/var/lib/factory-status/started")
+# Merge-Commit eines Ticket-Branches, z. B. „Merge branch 'ticket/113' into factory/106“
+MERGE_COMMIT = re.compile(r"^merge branch '?ticket/(\d+)'? into '?factory/", re.I)
+
+
+def started_load(issue_key):
+    try:
+        return {int(k): v for k, v in json.loads((STARTED_DIR / f"{issue_key}.json").read_text()).items()}
+    except Exception:
+        return {}
+
+
+def started_save(issue_key, started):
+    have = started_load(issue_key)
+    if set(started) - set(have):
+        STARTED_DIR.mkdir(parents=True, exist_ok=True)
+        (STARTED_DIR / f"{issue_key}.json").write_text(json.dumps({str(k): v for k, v in {**started, **have}.items()}))
 
 
 def merged_load(issue_key):
@@ -266,11 +283,20 @@ def tickets(repo, issue):
         return None
     all_done = stage in ("accepting", "review", "done")
     commits = [] if all_done else branch_commits(repo, n)
-    started = {} if all_done else started_tickets(DATA / "jobs" / (repo.replace("/", "__") + f"__{n}") / "claude.jsonl")
+    key = repo.replace("/", "__") + f"__{n}"
+    started = {}
+    if not all_done:
+        # gestartete Tickets über Läufe hinweg merken (ein neuer Lauf beginnt ein neues claude.jsonl)
+        started_save(key, started_tickets(DATA / "jobs" / key / "claude.jsonl"))
+        started = started_load(key)
     done_at = {}
     merged = merged_load(repo.replace("/", "__") + f"__{n}")
     wsets = {t["number"]: words(t["title"]) for t in subs}
     for c in commits:
+        mc = MERGE_COMMIT.search(c["head"])
+        if mc:
+            done_at.setdefault(int(mc.group(1)), c["ts"])
+            continue
         if c["head"].lower().startswith("merge") and not TICKET_REF.search(c["head"]):
             continue
         m = TICKET_REF.search(c["head"])
