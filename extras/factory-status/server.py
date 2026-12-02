@@ -152,6 +152,8 @@ _commits_cache = {}   # issue -> {"at", "commits"}
 _started_cache = {}   # Pfad -> {"offset", "started"}
 TICKET_REF = re.compile(r"ticket\s*#(\d+)", re.I)
 MERGE_REF = re.compile(r"^\s*merge\s+ticket\s*#?(\d+)", re.I)
+# Agent übernimmt ein Ticket per Befehl, z. B. „git merge --ff-only ticket/107“
+MERGE_CMD = re.compile(r"\bgit\s+merge\b[^\n;&|]*?\bticket/(\d+)", re.I)
 MERGED_DIR = Path("/var/lib/factory-status/merged")
 
 
@@ -229,9 +231,13 @@ def started_tickets(jsonl):
                 continue
             for c in d.get("message", {}).get("content", []) or []:
                 if c.get("type") == "tool_use" and c.get("name") == "Bash":
-                    m = MERGE_REF.search((c.get("input") or {}).get("description", "") or "")
-                    if m:
-                        merged_add(Path(key).parent.name, {int(m.group(1))})
+                    inp = c.get("input") or {}
+                    m = MERGE_REF.search(inp.get("description", "") or "")
+                    nums = {int(m.group(1))} if m else set()
+                    nums |= {int(x) for x in MERGE_CMD.findall(inp.get("command", "") or "")}
+                    nums |= {int(x) for x in MERGE_CMD.findall(inp.get("description", "") or "")}
+                    if nums:
+                        merged_add(Path(key).parent.name, nums)
                 if c.get("type") == "tool_use" and c.get("name") in ("Agent", "Task"):
                     m = TICKET_REF.search((c.get("input") or {}).get("description", ""))
                     if m:
