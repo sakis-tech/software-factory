@@ -150,7 +150,7 @@ export function redact(text: string): string {
 
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
-type IssueState = { lostRetries?: number; shortLimitPauses?: number };
+type IssueState = { lostRetries?: number; shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -532,6 +532,17 @@ export function backoffMs(attempt: number): number {
   return Math.min(LIMIT_UNKNOWN_WAIT_MS * 2 ** Math.max(0, attempt), 6 * 3600_000);
 }
 
+/**
+ * Mit welchem Auftrag es nach einer Limit-Pause weitergeht: Änderungswunsch, Rückgabe aus der Abnahme und
+ * Antwort auf eine Rückfrage bleiben, was sie waren; ein neuer Bau bzw. eine neue Prüfung wird zum „retry“
+ * (sichert dabei die Arbeit des abgebrochenen Laufs); die Abnahme startet neu.
+ */
+export function resumeMode(phase: Phase, pausedMode?: string): Mode {
+  if (phase === "accept") return "new";
+  if (pausedMode === "change-request" || pausedMode === "rework" || pausedMode === "answer") return pausedMode as Mode;
+  return "retry";
+}
+
 /** Bis wann die Factory wegen des Limits pausiert (ms). */
 export function limitPauseUntil(hit: { resetsAt: number | null }, now = Date.now(), attempt = 0): number {
   return hit.resetsAt ? Math.max(hit.resetsAt, now) + LIMIT_RESUME_BUFFER_MS : now + backoffMs(attempt);
@@ -689,7 +700,8 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     const st = getState(cfg, c.repo, c.issue);
     const short = Number.isFinite(seconds) && seconds < LIMIT_SHORT_RUN_MINUTES * 60;
     const shortLimitPauses = short ? (st.shortLimitPauses ?? 0) + 1 : 0;
-    setState(cfg, c.repo, c.issue, { ...st, shortLimitPauses });
+    // Phase und Art des Auftrags merken: Nach der Pause geht es genau damit weiter (ohne Issue-Kommentar)
+    setState(cfg, c.repo, c.issue, { ...st, shortLimitPauses, pausedPhase: c.phase, pausedMode: c.mode });
     const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
     const fenster = hit.type === "five_hour" ? "5-Stunden-Limit" : hit.type.startsWith("seven_day") ? "Wochenlimit" : "Nutzungslimit";
     if (shortLimitPauses >= LIMIT_MAX_SHORT_PAUSES) {
@@ -703,13 +715,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       await ensurePausedLabel(c.repo);
       await setStage(c.repo, issue, "paused");
       await syncBoard(cfg, issue.url, "paused");
-      const lang = until - Date.now() > 12 * 3600_000;
-      await comment(c.repo, c.issue, `paused:${c.phase}`,
-        `### ⏸️ Pause wegen Limit\n\nDas ${fenster} von Claude ist erreicht. ` +
-        `Die Factory macht **automatisch um ${clock(until)}** weiter, genau dort, wo dieser Lauf aufgehört hat. Vorher fragt sie einmal kurz nach, ob das Limit wirklich frei ist. Nicht gespeicherte Arbeit wird vorher gesichert.` +
-        (hit.resetsAt ? "" : " (Die Rücksetzzeit war nicht bekannt, daher ein vorsichtiger neuer Versuch in 30 Minuten.)") +
-        (lang ? "\n\n**Hinweis:** Die Pause dauert länger als 12 Stunden." : "") +
-        `\n\n_Du musst nichts tun._`);
+      // Bewusst kein Issue-Kommentar (Wunsch des Nutzers): Pause und Limits zeigt die Statusseite.
     }
   } else {
     let detail = typeof result.result === "string" ? result.result.slice(-1500) : "";
@@ -987,8 +993,9 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     else if (answered && current === "rejected") { phase = "check"; mode = "answer"; }
     else if (answered && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
     else if (current === "paused") {                                                            // Limit-Pause vorbei → dort weitermachen
-      phase = (marker?.phase as Phase) ?? "build";
-      mode = phase === "accept" ? "new" : "retry";
+      const st = getState(cfg, repo, issue.number);
+      phase = st.pausedPhase ?? (marker?.phase as Phase) ?? "build";
+      mode = resumeMode(phase, st.pausedMode);
       if (phase === "build") prUrl = (await findPr(repo, issue.number, "open"))?.url;
     }
     else if (answered && current === "review") {
@@ -1019,9 +1026,6 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
       await launch(cfg, repo, issue, "accept", mode, prUrl,
         `Abnahme-Runde: ${reworks + 1}${last ? " (letzte Runde: keine Rückgabe mehr. Bestanden → accepted, sonst unresolved)" : ""}`);
     } else {
-      if (current === "paused") {
-        await comment(repo, issue.number, `resumed:${phase}`, `### ▶️ Weiter nach Limit-Pause\n\nDas Limit ist wieder frei, die Factory macht jetzt weiter.`);
-      }
       await launch(cfg, repo, issue, phase, mode, prUrl, current === "paused"
         ? "Fortsetzung nach einer Pause wegen des Nutzungslimits von Claude. Kein Fehler im Code: Mach genau dort weiter, wo der letzte Lauf aufgehört hat. Übernimm gesicherte Arbeit (Liste in diesem Prompt, falls vorhanden), baue fertige Tickets nicht neu."
         : undefined);

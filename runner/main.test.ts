@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  activeLimitPause, agentLimits, archiveRun, backoffMs, buildPrompt, limitHit, limitPauseUntil, loadLimits, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -480,4 +480,13 @@ test("archiveRun: Protokoll wird ins Archiv kopiert, leere Protokolle nicht", ()
   const files = execFileSync("ls", [join(conf.dataDir, "archive", "o__r__5")]).toString().trim().split("\n");
   assert.equal(files.length, 1);
   assert.match(files[0], /__build\.jsonl$/);
+});
+
+test("resumeMode: Auftrag bleibt nach der Limit-Pause erhalten", () => {
+  assert.equal(resumeMode("build", "change-request"), "change-request");
+  assert.equal(resumeMode("build", "rework"), "rework");
+  assert.equal(resumeMode("check", "answer"), "answer");
+  assert.equal(resumeMode("build", "new"), "retry");
+  assert.equal(resumeMode("build", undefined), "retry");
+  assert.equal(resumeMode("accept", "new"), "new");
 });
