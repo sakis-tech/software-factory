@@ -134,6 +134,8 @@ Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
 
 Was das nicht abdeckt: Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung. Dann greift wie bisher `jobTimeoutMinutes`.
 
+Ein solcher Fall ist belegt (PROJ-9, 2026-12-02): Ein Teil-Agent beendete seine Antwort mit „ich warte noch auf den Testlauf“. Damit galt er als fertig, und sein Testlauf im Hintergrund wurde abgebrochen. Der Haupt-Agent las „wartet noch“, beendete seinen Zug zum Warten und wurde nie wieder geweckt. Dagegen steht Playbook-Regel 10 (auch in den Schritten `/implement-spec` und `/implement`): Ein Zug endet nie mit „ich warte“. Teil-Agenten lassen lange Tests im Vordergrund laufen und melden erst das Ergebnis. Der Haupt-Agent behandelt einen zurückgekehrten Teil-Agenten als beendet, prüft dessen Stand selbst und macht weiter. Steht ein Lauf trotzdem, hilft von Hand `docker exec <container> kill -TERM <pid von claude -p>`: Der Lauf wird „fehlgeschlagen“, ein Kommentar startet den neuen Versuch, und die Sicherung unten übernimmt die Arbeit.
+
 ### Nichts geht verloren, wenn ein Bau-Lauf hart endet
 
 Beim Zeitlimit beendet die Factory den Container sofort, der Agent kann nichts mehr speichern. Der Arbeitsordner bleibt aber auf dem Server. Startet der nächste Bau-Lauf für dasselbe Issue, sichert `image/entrypoint.sh` zuerst, was der vorige hinterlassen hat, und setzt erst danach etwas zurück:
