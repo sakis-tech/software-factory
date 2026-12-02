@@ -672,26 +672,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null,
   });
   const errTail = redact(readJobFile(join(dir, "claude.err"), 1500) ?? "");
-  // Kurze Zusammenfassung des Laufs dauerhaft festhalten: Grundlage für den Verbesserungs-Lauf
-  try {
-    const runsDir = join(cfg.dataDir, "runs");
-    mkdirSync(runsDir, { recursive: true });
-    writeFileSync(join(runsDir, `${new Date().toISOString().replace(/[:.]/g, "-")}__${c.repo.replace("/", "__")}__${c.issue}__${c.phase}.json`), JSON.stringify({
-      repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode, exitCode: c.exitCode,
-      status: metricStatus, problem, reported: status,
-      result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
-      turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
-    }, null, 2));
-  } catch (e) { log("runs:error", { error: String(e) }); }
-  archiveRun(cfg, c.repo, c.issue, c.phase);
-  // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
   const seconds = Math.max(0, Math.round((Date.parse(c.finishedAt) - Date.parse(c.startedAt)) / 1000));
-  appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
-    t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
-    status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
-    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model,
-  }) + "\n");
-
   if (ended) {
     setState(cfg, c.repo, c.issue, {});
   } else if (hit) {
@@ -729,6 +710,27 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       (detail ? "Letzte Ausgabe:\n```\n" + detail + "\n```\n\n" : "") +
       `_Schreib einen Kommentar mit einem Hinweis, dann versucht die Factory es erneut._`);
   }
+  // Erst jetzt festhalten: Wirft ein GitHub-Aufruf oben (z. B. GitHub nicht erreichbar), bleibt der Container
+  // stehen und finish() läuft im nächsten Durchlauf erneut. Stünde das hier vorher, käme der Lauf doppelt in die Statistik.
+  // Kurze Zusammenfassung des Laufs dauerhaft festhalten: Grundlage für den Verbesserungs-Lauf
+  try {
+    const runsDir = join(cfg.dataDir, "runs");
+    mkdirSync(runsDir, { recursive: true });
+    writeFileSync(join(runsDir, `${new Date().toISOString().replace(/[:.]/g, "-")}__${c.repo.replace("/", "__")}__${c.issue}__${c.phase}.json`), JSON.stringify({
+      repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode, exitCode: c.exitCode,
+      status: metricStatus, problem, reported: status,
+      result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
+      turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
+    }, null, 2));
+  } catch (e) { log("runs:error", { error: String(e) }); }
+  archiveRun(cfg, c.repo, c.issue, c.phase);
+  // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
+  appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
+    t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
+    status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
+    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model,
+  }) + "\n");
+
   await docker(["rm", "-f", c.name]).catch(() => {});
 }
 

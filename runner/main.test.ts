@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstatSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstatSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -160,11 +160,15 @@ import { finish } from "./main.ts";
 type Call = { cmd: string[]; stdin: string };
 const calls: Call[] = [];
 let headSha = "abc1234";
+let githubDown = false; // simuliert: GitHub nicht erreichbar
 (globalThis as any).Bun = {
   spawn(cmd: string[], opts: any) {
     const call: Call = { cmd, stdin: "" };
     calls.push(call);
     let out = "";
+    if (githubDown && cmd[0] === "gh") {
+      return { stdout: new Blob([""]).stream(), stderr: new Blob(["error connecting to api.github.com"]).stream(), kill() {}, exited: Promise.resolve(1) };
+    }
     if (cmd[0] === "gh" && cmd[1] === "issue" && cmd[2] === "view") out = JSON.stringify(issue([]));
     if (cmd[0] === "gh" && cmd[1] === "api" && String(cmd[2]).includes("/git/ref/heads/")) out = headSha + "\n";
     if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "diff") out = "src/app/page.tsx\n";
@@ -237,6 +241,25 @@ test("Fehlerkommentar enthält keine Server-Dateien und keine Tokens", async () 
     startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 1 });
   const posted = calls.map((x) => x.stdin).join("\n");
   assert.ok(!posted.includes("GEHEIM"));
+});
+
+test("GitHub kurz nicht erreichbar: Lauf kommt beim Wiederholen trotzdem nur einmal in die Statistik", async () => {
+  const config = cfg();
+  const dir = join(config.dataDir, "jobs", "a__b__7");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "status.json"), '{"status":"working","step":"implementing"}');
+  writeFileSync(join(dir, "claude.jsonl"), result());
+  const c = { name: "sf-a-b-7", repo: "a/b", issue: 7, phase: "build" as const, mode: "new" as const, running: false,
+    startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 0 };
+  const metrics = join(config.dataDir, "metrics.jsonl");
+  calls.length = 0;
+  githubDown = true;
+  try { await assert.rejects(finish(config, c)); } finally { githubDown = false; }
+  assert.ok(!existsSync(metrics) || readFileSync(metrics, "utf8").trim() === "", "kein Eintrag, solange die Auswertung nicht durch ist");
+  assert.ok(!calls.some((x) => x.cmd[0] === "docker" && x.cmd[1] === "rm"), "Container bleibt für den nächsten Versuch stehen");
+  await finish(config, c); // nächster Durchlauf, GitHub wieder da
+  assert.equal(readFileSync(metrics, "utf8").trim().split("\n").length, 1);
+  assert.equal(readdirSync(join(config.dataDir, "runs")).length, 1);
 });
 
 // ---------- Warteschlange für Browser-Tests ----------
