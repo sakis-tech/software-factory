@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  activeLimitPause, agentLimits, buildPrompt, limitHit, limitPauseUntil, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  activeLimitPause, agentLimits, archiveRun, backoffMs, buildPrompt, limitHit, limitPauseUntil, loadLimits, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -423,4 +423,61 @@ test("activeLimitPause: nur solange until in der Zukunft liegt, kaputte Datei = 
   assert.equal(activeLimitPause(conf, 3000), null);
   writeFileSync(join(conf.dataDir, "state", "limit-pause.json"), "{kaputt");
   assert.equal(activeLimitPause(conf, 1000), null);
+});
+
+const rleW = (status: string, w: Record<string, [number, number, string]>, written = "2026-12-02T20:33:00Z") => JSON.stringify({
+  type: "rate_limit_event", written_at: written,
+  rate_limit_info: { status, resetsAt: 1000, rateLimitType: "five_hour",
+    unifiedWindows: Object.fromEntries(Object.entries(w).map(([k, [u, r, st]]) => [k, { utilization: u, resetsAt: r, status: st }])) },
+});
+
+test("limitHit: Wochenlimit abgelehnt → dessen Rücksetzzeit gilt", () => {
+  const ev = rleW("rejected", { five_hour: [0.5, 1000, "allowed"], seven_day: [1, 9000, "rejected"] });
+  assert.deepEqual(limitHit(ev), { resetsAt: 9000000, type: "seven_day" });
+  const both = rleW("rejected", { five_hour: [1, 1000, "rejected"], seven_day: [1, 9000, "rejected"] });
+  assert.deepEqual(limitHit(both), { resetsAt: 9000000, type: "seven_day" });
+});
+
+test("parseLimits: beide Fenster mit Auslastung und Rücksetzzeit in ms", () => {
+  const l = parseLimits(["x", rleW("allowed", { five_hour: [0.14, 100, "allowed"], seven_day: [0.42, 200, "allowed"] })].join("\n"));
+  assert.equal(l?.windows.five_hour.utilization, 0.14);
+  assert.equal(l?.windows.seven_day.resetsAt, 200000);
+  assert.equal(l?.at, Date.parse("2026-12-02T20:33:00Z"));
+  assert.equal(parseLimits("nichts"), null);
+});
+
+test("saveLimits: nur neuere Stände überschreiben", () => {
+  const conf = cfg();
+  saveLimits(conf, { at: 200, windows: { five_hour: { utilization: 0.5, resetsAt: 1, status: "allowed" } } });
+  saveLimits(conf, { at: 100, windows: { five_hour: { utilization: 0.9, resetsAt: 1, status: "allowed" } } });
+  assert.equal(loadLimits(conf)?.windows.five_hour.utilization, 0.5);
+  saveLimits(conf, { at: 300, windows: { five_hour: { utilization: 0.7, resetsAt: 1, status: "allowed" } } });
+  assert.equal(loadLimits(conf)?.windows.five_hour.utilization, 0.7);
+});
+
+test("nearlyExhausted: ab 90 % im laufenden Fenster, veraltete Fenster zählen nicht", () => {
+  const now = 1000;
+  const l = (u: number, r: number) => ({ at: 0, windows: { five_hour: { utilization: u, resetsAt: r, status: "allowed" } } });
+  assert.equal(nearlyExhausted(l(0.95, 5000), now), 5000);
+  assert.equal(nearlyExhausted(l(0.89, 5000), now), null);
+  assert.equal(nearlyExhausted(l(0.99, 500), now), null);
+  assert.equal(nearlyExhausted(null, now), null);
+});
+
+test("backoffMs: 30 min, 1 h, 2 h, 4 h, dann höchstens 6 h", () => {
+  assert.deepEqual([0, 1, 2, 3, 4, 10].map((a) => backoffMs(a) / 60000), [30, 60, 120, 240, 360, 360]);
+  assert.equal(limitPauseUntil({ resetsAt: null }, 0, 2), 120 * 60000);
+});
+
+test("archiveRun: Protokoll wird ins Archiv kopiert, leere Protokolle nicht", () => {
+  const conf = cfg();
+  const job = join(conf.dataDir, "jobs", "o__r__5");
+  mkdirSync(job, { recursive: true });
+  archiveRun(conf, "o/r", 5, "build");
+  assert.throws(() => readFileSync(join(conf.dataDir, "archive", "o__r__5")));
+  writeFileSync(join(job, "claude.jsonl"), '{"a":1}\n');
+  archiveRun(conf, "o/r", 5, "build");
+  const files = execFileSync("ls", [join(conf.dataDir, "archive", "o__r__5")]).toString().trim().split("\n");
+  assert.equal(files.length, 1);
+  assert.match(files[0], /__build\.jsonl$/);
 });

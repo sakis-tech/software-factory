@@ -29,7 +29,19 @@ def limit_pause():
     try:
         p = json.loads((DATA / "state" / "limit-pause.json").read_text())
         until = float(p.get("until", 0)) / 1000
-        return {"until": until, "type": p.get("type", "")} if until > now() else None
+        return {"until": until, "type": p.get("type", ""), "reason": p.get("reason", "")} if until > now() else None
+    except Exception:
+        return None
+
+
+def limits():
+    """Letzter bekannter Stand der Claude-Limits (vom Runner aus den Protokollen gespeichert)."""
+    try:
+        l = json.loads((DATA / "state" / "limits.json").read_text())
+        out = {"at": l.get("at", 0) / 1000, "windows": {}}
+        for name, w in (l.get("windows") or {}).items():
+            out["windows"][name] = {"utilization": w.get("utilization", 0), "resetsAt": w.get("resetsAt", 0) / 1000, "status": w.get("status", "")}
+        return out
     except Exception:
         return None
 
@@ -468,7 +480,11 @@ def build_status():
         level, title = "warn", "Pause wegen Limit"
         art = "5-Stunden-Limit" if lp and lp["type"] == "five_hour" else "Wochenlimit" if lp and lp["type"].startswith("seven_day") else "Nutzungslimit"
         wann = f"geht um {datetime.fromtimestamp(lp['until']).strftime('%H:%M')} automatisch weiter" if lp else "geht gleich automatisch weiter"
-        detail = (f"#{p['number']} {p['title']}: " if p else "") + f"Das {art} von Claude ist erreicht, die Factory {wann}. Du musst nichts tun."
+        if lp and lp.get("reason") == "vorsorglich" and not p:
+            title = "Wartet auf Limit-Rücksetzung"
+            detail = f"Das 5-Stunden-Limit ist fast aufgebraucht. Der nächste Schritt startet automatisch um {datetime.fromtimestamp(lp['until']).strftime('%H:%M')}, damit er nicht mittendrin abgeschnitten wird. Du musst nichts tun."
+        else:
+            detail = (f"#{p['number']} {p['title']}: " if p else "") + f"Das {art} von Claude ist erreicht, die Factory {wann}. Du musst nichts tun."
     elif waiting:
         i = waiting[0]
         level, title = "wait", "Wartet auf dich"
@@ -494,6 +510,7 @@ def build_status():
         "timeoutMin": timeout_min, "quietWarnMin": QUIET_WARN // 60, "quietHangMin": QUIET_HANG // 60,
         "services": [runner, lead, remote], "jobs": js, "issues": iss[:10],
         "timeline": timeline(events), "today": today_metrics(),
+        "limits": limits(), "limitPause": limit_pause(),
         "project": cfg.get("project"),
     }
 

@@ -159,6 +159,16 @@ Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochen
 - Der Leiter-Chat (`extras/factory-lead`) bleibt bei `paused` still, die Statusseite zeigt „Pause wegen Limit“ in Gelb.
 - Neue Projekte bekommen das Label über `scripts/add-repo.sh`; in bestehenden legt der Runner es beim ersten Bedarf an.
 
+**Wecker statt Abfragen.** Claude meldet bei jedem Lauf beide Fenster (`unifiedWindows.five_hour` und `seven_day`) mit Auslastung und Rücksetzzeit. Der Runner speichert den Stand laufend in `<dataDir>/state/limits.json`. Bei einer Pause wartet er bis zur Rücksetzzeit (+5 min) und fragt dann **genau einmal** mit einer winzigen Anfrage (Modell `haiku`, ein paar Sekunden) nach. Frei → weiter, mit dem Kommentar „Weiter nach Limit-Pause“ im Issue (die GitHub-App meldet beide Kommentare aufs Handy). Noch gesperrt → neue Rücksetzzeit aus der Antwort. Ohne Antwort oder Zeit wartet er 30 min, 1 h, 2 h, 4 h, danach je 6 h, und gibt nie auf. Bei einem abgelehnten Wochenlimit gilt dessen Rücksetzzeit.
+
+**Vorsorge.** Ab 90 % Auslastung des 5-Stunden-Fensters startet kein neuer Lauf (Prüfung, Bau, Abnahme); ein laufender läuft weiter. Die Factory wartet die Rücksetzung ab, damit der nächste Schritt nicht mittendrin abgeschnitten wird. Bewusst ohne Issue-Kommentar, denn ein Factory-Kommentar würde eine noch offene Antwort des Menschen überdecken; die Statusseite zeigt „Wartet auf Limit-Rücksetzung“ und die Balken beider Limits.
+
+## Nach jedem Feature: /retro und Verbesserungs-Lauf
+
+- **Protokoll-Archiv:** Der Runner kopiert nach jedem Lauf `claude.jsonl` nach `<dataDir>/archive/<owner>__<repo>__<n>/<zeit>__<phase>.jsonl` (inklusive Teil-Agenten). Sonst wäre es beim nächsten Versuch überschrieben bzw. nach dem Merge gelöscht. Aufbewahrung 90 Tage.
+- **/retro (Matt Pococks Skill) für das Projekt:** `extras/factory-lead` startet nach jedem Merge (Status `done`) einen Chat in der Claude-App mit `/mattpocock-skills:retro`. Er wertet die archivierten Läufe, Issue und PR aus und legt dem Menschen Vorschläge vor; umgesetzt wird erst nach Zustimmung, Regeln fürs Code-Review landen in `CODING_STANDARDS.md`. Abschalten: `FACTORY_LEAD_RETRO_CMD=` (leer).
+- **Verbesserungs-Lauf für die Factory selbst:** Mit `"improve": { "afterEachFeature": true }` in der Config startet der Runner nach jedem Merge den Verbesserungs-Lauf (`image/improve.sh`, Playbook `playbooks/improve.md`). Er öffnet im Factory-Repo (`factoryRepo`) einen PR „Verbesserung: …“ oder ein Issue „Factory-Auswertung …“. Mit `FACTORY_LEAD_FACTORY_REPO` startet `extras/factory-lead` für jeden neuen PR „Verbesserung …“ einen Chat, der ihn dem Menschen vorstellt. Gemergt wird nur mit Zustimmung, danach `factory-rollout`.
+
 ## Zusätze (optional)
 
 Unter `extras/` liegen zwei Helfer, die nur lesen bzw. Chats starten. Den Runner selbst ändern sie nicht.

@@ -71,6 +71,12 @@ a { color: var(--wait); }
     <div class="bar" id="barWrap"><div id="bar"></div></div>
   </section>
 
+  <section class="card" id="limitCard" hidden>
+    <h2>Claude-Limits</h2>
+    <div id="limits"></div>
+    <p class="note" id="limitNote"></p>
+  </section>
+
   <div id="tickets"></div>
 
   <div class="grid2">
@@ -132,6 +138,27 @@ function render(d) {
     const pct = Math.min(100, (elapsed / (d.timeoutMin * 60)) * 100);
     $("bar").style.width = pct + "%";
     $("barWrap").className = "bar " + (pct > 85 ? "warn" : "ok");
+  }
+
+  // Claude-Limits: Auslastung und Rücksetzzeit beider Fenster
+  const L = d.limits;
+  $("limitCard").hidden = !L;
+  if (L) {
+    const NAMES = { five_hour: "5-Stunden-Limit", seven_day: "Wochenlimit" };
+    const when = (ts) => { const dt = new Date(ts * 1000); const days = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
+      const same = new Date().toDateString() === dt.toDateString();
+      return (same ? "heute" : days[dt.getDay()] + " " + dt.getDate() + ".") + " " + dt.toTimeString().slice(0, 5); };
+    $("limits").innerHTML = ["five_hour", "seven_day"].filter((k) => L.windows[k]).map((k) => {
+      const w = L.windows[k], stale = w.resetsAt <= now;
+      const u = stale ? 0 : Math.round(w.utilization * 100);
+      const lvl = w.status === "rejected" && !stale ? "bad" : u >= 90 ? "warn" : "ok";
+      return `<div class="sum"><span><b>${NAMES[k]}</b>: ${stale ? "zurückgesetzt" : u + " % verbraucht"}</span>
+        <span class="r">${stale ? "" : "frei ab " + when(w.resetsAt)}</span></div>
+        <div class="bar ${lvl}"><div style="width:${u}%"></div></div>`;
+    }).join("");
+    const P = d.limitPause;
+    $("limitNote").textContent = (P ? `Pause bis ${when(P.until)}, danach fragt die Factory einmal nach und macht weiter. ` : "") +
+      `Stand ${ago(L.at, now)} (aus dem letzten Factory-Lauf). Ab 90 % beim 5-Stunden-Limit startet die Factory keinen neuen Schritt mehr.`;
   }
 
   const TK = { done: ["ok", "✓", "fertig"], working: ["wait", "●", "in Arbeit"], open: ["idle", "○", "offen"] };

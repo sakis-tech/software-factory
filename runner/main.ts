@@ -4,7 +4,7 @@
 // Er schreibt selbst nie Code. Das macht der Agent im Container.
 
 import {
-  appendFileSync, closeSync, constants, existsSync, fchownSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
+  appendFileSync, closeSync, constants, copyFileSync, existsSync, readdirSync, fchownSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
   rmSync, statSync, writeFileSync, writeSync, chownSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ export type Config = {
   /** Factory-Repo, in dem der Verbesserungs-Lauf Vorschläge als Pull Request öffnet */
   factoryRepo?: string;
   /** Verbesserungs-Lauf automatisch alle X Tage (zusätzlich zu `factory-improve`). Standard: aus */
-  improve?: { everyDays?: number };
+  improve?: { everyDays?: number; afterEachFeature?: boolean };
   /** Vorschau pro PR mit Passwortschutz (Nutzer "factory"). Mit domain über HTTPS, sonst http://<host>:<4000+slot> */
   preview?: { host: string; domain?: string; password: string; max?: number; memory?: string };
 };
@@ -421,7 +421,12 @@ async function checkBuild(repo: string, issue: number, dir: string, prUrl?: stri
     return "Die Pflicht-Checks wurden nicht ausgeführt oder sind nicht grün (`factory-verify`).";
   }
   let head = "";
-  try { head = (await gh(["api", `repos/${repo}/git/ref/heads/factory/${issue}`, "--jq", ".object.sha"])).trim(); } catch {}
+  try { head = (await gh(["api", `repos/${repo}/git/ref/heads/factory/${issue}`, "--jq", ".object.sha"])).trim(); }
+  catch (e) {
+    // Nur „nicht gefunden“ heißt nicht gepusht. Andere Fehler (GitHub nicht erreichbar, 5xx) → werfen,
+    // dann bleibt der Container stehen und finish() wird im nächsten Durchlauf wiederholt.
+    if (!/HTTP 404|Not Found/i.test(String(e))) throw e;
+  }
   if (!head) return `Der Branch \`factory/${issue}\` wurde nicht gepusht.`;
   if (verify.sha !== head) return `Die Checks liefen auf \`${String(verify.sha).slice(0, 7)}\`, gepusht ist aber \`${head.slice(0, 7)}\`. Nach dem letzten Commit muss \`factory-verify\` erneut laufen.`;
   if (prUrl) {
@@ -460,8 +465,15 @@ export function limitHit(jsonlTail: string): { resetsAt: number | null; type: st
     if (ev?.type !== "rate_limit_event") continue;
     const info = ev.rate_limit_info ?? {};
     if (info.status !== "rejected") return null;
-    const r = Number(info.resetsAt);
-    return { resetsAt: Number.isFinite(r) && r > 0 ? r * 1000 : null, type: String(info.rateLimitType ?? "unbekannt") };
+    // Bei mehreren abgelehnten Fenstern zählt das, das am längsten gilt (z. B. Wochenlimit)
+    let resetsAt = Number(info.resetsAt) > 0 ? Number(info.resetsAt) * 1000 : null;
+    let type = String(info.rateLimitType ?? "unbekannt");
+    let best = 0;
+    for (const [name, w] of Object.entries<any>(info.unifiedWindows ?? {})) {
+      const r = Number(w?.resetsAt) * 1000;
+      if (w?.status === "rejected" && r > best) { best = r; resetsAt = r; type = name; }
+    }
+    return { resetsAt, type };
   }
   // Ohne strukturiertes Ereignis: Wortlaut der Limit-Meldung im letzten Ergebnis
   const last = lines.slice(-20).join("\n");
@@ -469,13 +481,64 @@ export function limitHit(jsonlTail: string): { resetsAt: number | null; type: st
   return null;
 }
 
+export type LimitWindow = { utilization: number; resetsAt: number; status: string };
+export type Limits = { at: number; windows: Record<string, LimitWindow> };
+/** Letzter bekannter Stand beider Limit-Fenster aus einem Protokoll (Auslastung 0..1, Rücksetzzeit in ms). */
+export function parseLimits(jsonlTail: string): Limits | null {
+  const lines = jsonlTail.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"rate_limit_event"')) continue;
+    let ev: any;
+    try { ev = JSON.parse(lines[i]); } catch { continue; }
+    if (ev?.type !== "rate_limit_event") continue;
+    const info = ev.rate_limit_info ?? {};
+    const windows: Record<string, LimitWindow> = {};
+    for (const [name, w] of Object.entries<any>(info.unifiedWindows ?? {})) {
+      const r = Number(w?.resetsAt);
+      if (r > 0) windows[name] = { utilization: Number(w.utilization) || 0, resetsAt: r * 1000, status: String(w.status ?? "") };
+    }
+    if (!Object.keys(windows).length && Number(info.resetsAt) > 0) {
+      windows[String(info.rateLimitType ?? "five_hour")] = { utilization: Number(info.utilization) || 0, resetsAt: Number(info.resetsAt) * 1000, status: String(info.status ?? "") };
+    }
+    if (!Object.keys(windows).length) return null;
+    const at = Date.parse(ev.written_at ?? "") || Date.now();
+    return { at, windows };
+  }
+  return null;
+}
+const limitsFile = (cfg: Config) => join(cfg.dataDir, "state", "limits.json");
+export function loadLimits(cfg: Config): Limits | null {
+  try { return JSON.parse(readFileSync(limitsFile(cfg), "utf8")); } catch { return null; }
+}
+/** Neuen Stand speichern (nur wenn er neuer ist als der gespeicherte). Liest die Statusseite. */
+export function saveLimits(cfg: Config, l: Limits | null) {
+  if (!l) return;
+  const cur = loadLimits(cfg);
+  if (cur && cur.at >= l.at) return;
+  mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
+  writeFileSync(limitsFile(cfg), JSON.stringify(l));
+}
+/** Vorsorge (Zusatz A): ab dieser Auslastung des 5-Stunden-Fensters startet kein neuer Lauf mehr. */
+export const LIMIT_START_THRESHOLD = 0.9;
+/** Ist das 5-Stunden-Fenster fast aufgebraucht? Dann Rücksetzzeit (ms), sonst null. */
+export function nearlyExhausted(l: Limits | null, now = Date.now()): number | null {
+  const w = l?.windows?.five_hour;
+  if (!w || w.resetsAt <= now) return null; // Fenster vorbei → Zahl veraltet
+  return w.utilization >= LIMIT_START_THRESHOLD ? w.resetsAt : null;
+}
+
+/** Wartezeit, wenn keine Rücksetzzeit bekannt ist: 30 min, 1 h, 2 h, 4 h, dann je 6 h. Nie aufgeben. */
+export function backoffMs(attempt: number): number {
+  return Math.min(LIMIT_UNKNOWN_WAIT_MS * 2 ** Math.max(0, attempt), 6 * 3600_000);
+}
+
 /** Bis wann die Factory wegen des Limits pausiert (ms). */
-export function limitPauseUntil(hit: { resetsAt: number | null }, now = Date.now()): number {
-  return hit.resetsAt ? Math.max(hit.resetsAt, now) + LIMIT_RESUME_BUFFER_MS : now + LIMIT_UNKNOWN_WAIT_MS;
+export function limitPauseUntil(hit: { resetsAt: number | null }, now = Date.now(), attempt = 0): number {
+  return hit.resetsAt ? Math.max(hit.resetsAt, now) + LIMIT_RESUME_BUFFER_MS : now + backoffMs(attempt);
 }
 
 const pauseFile = (cfg: Config) => join(cfg.dataDir, "state", "limit-pause.json");
-type LimitPause = { until: number; type: string; since: string };
+type LimitPause = { until: number; type: string; since: string; attempt?: number; reason?: string };
 /** Aktive Pause (gilt für alle Repos und Phasen, denn alle Läufe teilen dasselbe Limit) oder null. */
 export function activeLimitPause(cfg: Config, now = Date.now()): LimitPause | null {
   try {
@@ -483,12 +546,54 @@ export function activeLimitPause(cfg: Config, now = Date.now()): LimitPause | nu
     return Number.isFinite(p.until) && p.until > now ? p : null;
   } catch { return null; }
 }
-function setLimitPause(cfg: Config, until: number, type: string) {
+/** Gespeicherte Pause, auch wenn sie abgelaufen ist (für den Wecker). */
+function storedLimitPause(cfg: Config): LimitPause | null {
+  try { return JSON.parse(readFileSync(pauseFile(cfg), "utf8")); } catch { return null; }
+}
+function setLimitPause(cfg: Config, until: number, type: string, extra: { attempt?: number; reason?: string } = {}): boolean {
   const cur = activeLimitPause(cfg);
-  if (cur && cur.until >= until) return; // nie verkürzen
+  if (cur && cur.until >= until) return false; // nie verkürzen
   mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
-  writeFileSync(pauseFile(cfg), JSON.stringify({ until, type, since: new Date().toISOString() }));
-  log("limit:paused", { until: new Date(until).toISOString(), type });
+  writeFileSync(pauseFile(cfg), JSON.stringify({ until, type, since: new Date().toISOString(), ...extra }));
+  log("limit:paused", { until: new Date(until).toISOString(), type, ...extra });
+  return true;
+}
+
+/** Eine winzige Anfrage an Claude (kleinstes Modell): liefert den aktuellen Stand beider Limits. */
+async function probeLimits(cfg: Config): Promise<{ limits: Limits | null; hit: { resetsAt: number | null; type: string } | null; ok: boolean }> {
+  const authVar = process.env.CLAUDE_CODE_OAUTH_TOKEN ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
+  const proc = Bun.spawn(["docker", "run", "--rm", "--entrypoint", "claude", "-e", authVar, cfg.image,
+    "-p", "Antworte nur mit OK.", "--model", "haiku", "--max-turns", "1", "--output-format", "stream-json", "--verbose"],
+    { stdin: "ignore", stdout: "pipe", stderr: "pipe", env: process.env });
+  const timer = setTimeout(() => proc.kill(), 3 * 60_000);
+  const [out] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]).finally(() => clearTimeout(timer));
+  const limits = parseLimits(out);
+  const hit = limitHit(out);
+  log("limit:probe", { exitCode: proc.exitCode, rejected: !!hit, windows: limits?.windows ?? null });
+  return { limits, hit, ok: !!limits || proc.exitCode === 0 };
+}
+
+/**
+ * Wecker: Ist eine gespeicherte Pause abgelaufen, fragt die Factory genau einmal nach.
+ * Frei → Pause löschen, es geht weiter. Noch gesperrt → neue Rücksetzzeit aus der Antwort.
+ * Keine Antwort/keine Zeit → wachsende Wartezeit (backoffMs). Liefert true, solange weiter pausiert wird.
+ */
+async function wakeLimitPause(cfg: Config): Promise<boolean> {
+  if (activeLimitPause(cfg)) return true;
+  const stored = storedLimitPause(cfg);
+  if (!stored) return false;
+  const probe = await probeLimits(cfg);
+  saveLimits(cfg, probe.limits);
+  if (probe.ok && !probe.hit) {
+    rmSync(pauseFile(cfg), { force: true });
+    log("limit:resumed", { after: stored.type });
+    return false;
+  }
+  const attempt = (stored.attempt ?? 0) + 1;
+  const until = probe.hit?.resetsAt ? limitPauseUntil(probe.hit) : Date.now() + backoffMs(attempt);
+  rmSync(pauseFile(cfg), { force: true });
+  setLimitPause(cfg, until, probe.hit?.type ?? stored.type, { attempt, reason: probe.ok ? "noch gesperrt" : "keine Antwort" });
+  return true;
 }
 const clock = (ms: number) => new Date(ms).toLocaleString("de-DE", { timeZone: process.env.TZ || "Europe/Berlin", weekday: "short", hour: "2-digit", minute: "2-digit" });
 const pausedLabelReady = new Set<string>();
@@ -496,6 +601,36 @@ async function ensurePausedLabel(repo: string) {
   if (pausedLabelReady.has(repo)) return;
   await gh(["label", "create", PAUSED_LABEL.name, "-R", repo, "--color", PAUSED_LABEL.color, "--description", PAUSED_LABEL.description, "--force"]);
   pausedLabelReady.add(repo);
+}
+
+// ---------- Protokoll-Archiv (Grundlage für /retro und den Verbesserungs-Lauf) ----------
+
+/** Wie lange archivierte Protokolle aufbewahrt werden. */
+export const ARCHIVE_DAYS = 90;
+const archiveDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "archive", `${repo.replace("/", "__")}__${n}`);
+/** Protokoll eines beendeten Laufs aufheben, bevor ein neuer Lauf es überschreibt oder der Job-Ordner gelöscht wird. */
+export function archiveRun(cfg: Config, repo: string, n: number, phase: string) {
+  try {
+    const src = join(jobDir(cfg, repo, n), "claude.jsonl");
+    const st = existsSync(src) ? statSync(src) : null;
+    if (!st || !st.isFile() || st.size === 0) return;
+    const dir = archiveDir(cfg, repo, n);
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(src, join(dir, `${new Date().toISOString().replace(/[:.]/g, "-")}__${phase}.jsonl`));
+  } catch (e) { log("archive:error", { repo, issue: n, error: String(e) }); }
+}
+/** Alte Archive löschen (einmal am Tag reicht). */
+let archivePrunedAt = 0;
+function pruneArchive(cfg: Config) {
+  if (Date.now() - archivePrunedAt < 86400_000) return;
+  archivePrunedAt = Date.now();
+  const root = join(cfg.dataDir, "archive");
+  try {
+    for (const d of readdirSync(root)) {
+      const p = join(root, d);
+      if (Date.now() - statSync(p).mtimeMs > ARCHIVE_DAYS * 86400_000) rmSync(p, { recursive: true, force: true });
+    }
+  } catch {}
 }
 
 /** Wertet einen beendeten Container aus und räumt ihn weg. `reason` = Grund, warum der Runner ihn beendet hat. */
@@ -537,6 +672,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }
+  archiveRun(cfg, c.repo, c.issue, c.phase);
   // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
   const seconds = Math.max(0, Math.round((Date.parse(c.finishedAt) - Date.parse(c.startedAt)) / 1000));
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
@@ -570,7 +706,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       const lang = until - Date.now() > 12 * 3600_000;
       await comment(c.repo, c.issue, `paused:${c.phase}`,
         `### ⏸️ Pause wegen Limit\n\nDas ${fenster} von Claude ist erreicht. ` +
-        `Die Factory macht **automatisch um ${clock(until)}** weiter, genau dort, wo dieser Lauf aufgehört hat. Nicht gespeicherte Arbeit wird vorher gesichert.` +
+        `Die Factory macht **automatisch um ${clock(until)}** weiter, genau dort, wo dieser Lauf aufgehört hat. Vorher fragt sie einmal kurz nach, ob das Limit wirklich frei ist. Nicht gespeicherte Arbeit wird vorher gesichert.` +
         (hit.resetsAt ? "" : " (Die Rücksetzzeit war nicht bekannt, daher ein vorsichtiger neuer Versuch in 30 Minuten.)") +
         (lang ? "\n\n**Hinweis:** Die Pause dauert länger als 12 Stunden." : "") +
         `\n\n_Du musst nichts tun._`);
@@ -776,6 +912,7 @@ async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean
 }
 
 async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }, limitPaused = false) {
+  // limitPaused kann in diesem Durchlauf gesetzt werden (Vorsorge), deshalb änderbar
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
     // Sub-Issues (z. B. Tickets aus /to-tickets) sind Teil ihrer Spec und keine eigenen Aufgaben
     .filter((i) => !i.parent);
@@ -807,6 +944,11 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
       rmSync(scenarioDir(cfg, repo, issue.number), { recursive: true, force: true });
       rmSync(stateFile(cfg, repo, issue.number), { force: true });
       log("job:done", { repo, issue: issue.number });
+      // Wie /retro für das Projekt: nach jedem fertigen Feature wertet der Verbesserungs-Lauf die Factory aus
+      if (cfg.improve?.afterEachFeature && cfg.factoryRepo) {
+        writeFileSync(join(cfg.dataDir, "improve-requested"), `${repo}#${issue.number}\n`);
+        log("improve:requested", { repo, issue: issue.number });
+      }
     }
   }
 
@@ -856,6 +998,16 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     if (!phase) continue;
     // Während einer Limit-Pause startet nichts (alle Läufe teilen dasselbe Limit)
     if (limitPaused) continue;
+    // Vorsorge: 5-Stunden-Fenster fast aufgebraucht → keinen neuen Lauf beginnen, Rücksetzung abwarten
+    const resetSoon = slots.free > 0 ? nearlyExhausted(loadLimits(cfg)) : null;
+    if (resetSoon) {
+      const until = resetSoon + LIMIT_RESUME_BUFFER_MS;
+      // Bewusst kein Issue-Kommentar: Ein Factory-Kommentar würde eine noch offene Antwort des Menschen
+      // (Rückfrage, Änderungswunsch) „verbrauchen“. Die Statusseite zeigt die Pause.
+      setLimitPause(cfg, until, "five_hour", { reason: "vorsorglich" });
+      limitPaused = true;
+      continue;
+    }
     // Ein gemeinsamer Platz-Pool für alle Phasen. Ohne freien Platz bleibt das Issue in seinem Status und kommt beim nächsten Durchlauf dran.
     if (slots.free <= 0) continue;
     if (lost && !(await lostJob(cfg, repo, issue))) continue;
@@ -867,6 +1019,9 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
       await launch(cfg, repo, issue, "accept", mode, prUrl,
         `Abnahme-Runde: ${reworks + 1}${last ? " (letzte Runde: keine Rückgabe mehr. Bestanden → accepted, sonst unresolved)" : ""}`);
     } else {
+      if (current === "paused") {
+        await comment(repo, issue.number, `resumed:${phase}`, `### ▶️ Weiter nach Limit-Pause\n\nDas Limit ist wieder frei, die Factory macht jetzt weiter.`);
+      }
       await launch(cfg, repo, issue, phase, mode, prUrl, current === "paused"
         ? "Fortsetzung nach einer Pause wegen des Nutzungslimits von Claude. Kein Fehler im Code: Mach genau dort weiter, wo der letzte Lauf aufgehört hat. Übernimm gesicherte Arbeit (Liste in diesem Prompt, falls vorhanden), baue fertige Tickets nicht neu."
         : undefined);
@@ -878,6 +1033,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
 }
 
 async function tick(cfg: Config) {
+  pruneArchive(cfg);
   let containers = await listContainers();
 
   // 1. Beendete Container auswerten, zu lange laufende stoppen und als Fehlschlag erfassen
@@ -888,7 +1044,9 @@ async function tick(cfg: Config) {
       // Claude steht am Limit, beendet sich aber nicht → beenden; finish() erkennt das Limit und pausiert
       const jsonl = join(jobDir(cfg, c.repo, c.issue), "claude.jsonl");
       const quiet = existsSync(jsonl) ? (Date.now() - statSync(jsonl).mtimeMs) / 60000 : 0;
-      if (quiet >= LIMIT_HANG_MINUTES && limitHit(readJobFile(jsonl, 500_000) ?? "")) {
+      const jtail = readJobFile(jsonl, 500_000) ?? "";
+      saveLimits(cfg, parseLimits(jtail)); // laufend: Auslastung und Rücksetzzeiten beider Fenster
+      if (quiet >= LIMIT_HANG_MINUTES && limitHit(jtail)) {
         log("limit:hang", { repo: c.repo, issue: c.issue, quietMinutes: Math.round(quiet) });
         await docker(["kill", c.name]).catch(() => {});
         await finish(cfg, { ...c, running: false, exitCode: 137, finishedAt: new Date().toISOString() },
@@ -908,7 +1066,8 @@ async function tick(cfg: Config) {
   containers = (await listContainers()).filter((c) => c.running);
   const improving = await improveRunning(cfg);
   const slots = { free: cfg.maxParallel - containers.length - (improving ? 1 : 0) };
-  const limitPaused = !!activeLimitPause(cfg);
+  // Wecker: abgelaufene Pause → einmal nachfragen (nur ohne laufende Läufe, die teilen sich das Limit)
+  const limitPaused = containers.length === 0 ? await wakeLimitPause(cfg).catch((e) => { log("limit:error", { error: String(e) }); return true; }) : !!activeLimitPause(cfg);
 
   // Ein fehlerhaftes Repo darf die anderen nicht blockieren
   for (const repo of cfg.repos) {
