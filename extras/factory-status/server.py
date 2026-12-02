@@ -20,10 +20,20 @@ QUIET_HANG = 20 * 60   # so lange ohne Lebenszeichen → "hängt vermutlich"
 STATUS_DE = {
     "new": "Neu", "checking": "In Prüfung", "question": "Rückfrage", "rejected": "Abgelehnt",
     "approved": "Freigegeben", "working": "In Arbeit", "accepting": "Abnahme", "review": "Review",
-    "done": "Fertig", "failed": "Fehlgeschlagen",
+    "done": "Fertig", "failed": "Fehlgeschlagen", "paused": "Pause (Limit)",
 }
 STEP_DE = {"architecture": "Architektur", "implementing": "Umsetzung", "verifying": "Tests"}
 PHASE_DE = {"check": "Prüfung", "build": "Bau", "accept": "Abnahme"}
+def limit_pause():
+    """Aktive Pause wegen Claude-Nutzungslimit (vom Runner geschrieben) oder None."""
+    try:
+        p = json.loads((DATA / "state" / "limit-pause.json").read_text())
+        until = float(p.get("until", 0)) / 1000
+        return {"until": until, "type": p.get("type", "")} if until > now() else None
+    except Exception:
+        return None
+
+
 NEEDS_HUMAN = {"question", "rejected", "review", "failed"}
 
 
@@ -426,6 +436,13 @@ def build_status():
             detail = f"{what}: läuft seit {int(elapsed // 60)} von max. {timeout_min} Min."
         else:
             level, title, detail = "ok", "Arbeitet", what
+    elif limit_pause() or any(i["stage"] == "paused" for i in iss):
+        lp = limit_pause()
+        p = next((i for i in iss if i["stage"] == "paused"), None)
+        level, title = "warn", "Pause wegen Limit"
+        art = "5-Stunden-Limit" if lp and lp["type"] == "five_hour" else "Wochenlimit" if lp and lp["type"].startswith("seven_day") else "Nutzungslimit"
+        wann = f"geht um {datetime.fromtimestamp(lp['until']).strftime('%H:%M')} automatisch weiter" if lp else "geht gleich automatisch weiter"
+        detail = (f"#{p['number']} {p['title']}: " if p else "") + f"Das {art} von Claude ist erreicht, die Factory {wann}. Du musst nichts tun."
     elif waiting:
         i = waiting[0]
         level, title = "wait", "Wartet auf dich"

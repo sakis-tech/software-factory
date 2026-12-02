@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  agentLimits, buildPrompt, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  activeLimitPause, agentLimits, buildPrompt, limitHit, limitPauseUntil, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -380,4 +380,47 @@ test("factory-report done: legt die Fertig-Meldung an, lehnt aber bei offenen Ä
   const wrong = spawnSync("bash", [report, "done", "fertig"], { env: { ...process.env, FACTORY_WORK: work2, BRANCH: "factory/99" }, encoding: "utf8" });
   assert.equal(wrong.status, 2);
   assert.match(wrong.stderr, /nicht der Branch factory\/99/);
+});
+
+// ---------- Nutzungslimit von Claude ----------
+
+const rle = (status: string, resetsAt?: number, type = "five_hour") =>
+  JSON.stringify({ type: "rate_limit_event", rate_limit_info: { status, resetsAt, rateLimitType: type } });
+
+test("limitHit: letztes rate_limit_event rejected → Limit mit Rücksetzzeit", () => {
+  const log = [rle("allowed", 1796238600), '{"type":"assistant"}', rle("rejected", 1796238600)].join("\n");
+  assert.deepEqual(limitHit(log), { resetsAt: 1796238600000, type: "five_hour" });
+});
+
+test("limitHit: allowed oder allowed_warning nach rejected → kein Limit", () => {
+  assert.equal(limitHit([rle("rejected", 1), rle("allowed_warning", 2)].join("\n")), null);
+  assert.equal(limitHit([rle("rejected", 1), rle("allowed", 2)].join("\n")), null);
+});
+
+test("limitHit: ohne Ereignis kein Limit, außer die Ergebniszeile nennt es", () => {
+  assert.equal(limitHit('{"type":"assistant","text":"usage limit reached"}'), null);
+  assert.equal(limitHit(""), null);
+  assert.deepEqual(limitHit('{"type":"result","result":"You\'ve hit your limit · resets 8pm"}'), { resetsAt: null, type: "unbekannt" });
+});
+
+test("limitHit: kaputte Zeilen und Wochenfenster", () => {
+  assert.deepEqual(limitHit([rle("rejected", 100, "seven_day"), '{"type":"rate_limit_event", kaputt'].join("\n")), { resetsAt: 100000, type: "seven_day" });
+});
+
+test("limitPauseUntil: Rücksetzzeit + Puffer, nie in der Vergangenheit, ohne Zeit 30 min", () => {
+  const now = 1_000_000_000;
+  assert.equal(limitPauseUntil({ resetsAt: now + 3600_000 }, now), now + 3600_000 + LIMIT_RESUME_BUFFER_MS);
+  assert.equal(limitPauseUntil({ resetsAt: now - 3600_000 }, now), now + LIMIT_RESUME_BUFFER_MS);
+  assert.equal(limitPauseUntil({ resetsAt: null }, now), now + LIMIT_UNKNOWN_WAIT_MS);
+});
+
+test("activeLimitPause: nur solange until in der Zukunft liegt, kaputte Datei = keine Pause", () => {
+  const conf = cfg();
+  assert.equal(activeLimitPause(conf), null);
+  mkdirSync(join(conf.dataDir, "state"), { recursive: true });
+  writeFileSync(join(conf.dataDir, "state", "limit-pause.json"), JSON.stringify({ until: 2000, type: "five_hour", since: "x" }));
+  assert.equal(activeLimitPause(conf, 1000)?.until, 2000);
+  assert.equal(activeLimitPause(conf, 3000), null);
+  writeFileSync(join(conf.dataDir, "state", "limit-pause.json"), "{kaputt");
+  assert.equal(activeLimitPause(conf, 1000), null);
 });

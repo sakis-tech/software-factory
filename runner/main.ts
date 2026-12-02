@@ -59,6 +59,9 @@ const STATUS: Record<string, { name: string; color: string; description: string 
   done: { name: "Fertig", color: "GREEN", description: "Gemergt" },
   failed: { name: "Fehlgeschlagen", color: "RED", description: "Technisch hängen geblieben, Kommentar startet neuen Versuch" },
 };
+/** Pause wegen Nutzungslimit von Claude. Eigenes Label, auf dem Board bleibt die Karte in „In Arbeit“. */
+const PAUSED_LABEL = { name: "factory:paused", color: "FBCA04", description: "Factory: Pause wegen Claude-Nutzungslimit, geht automatisch weiter" };
+const BOARD_ALIAS: Record<string, string> = { paused: "working" };
 const STEPS: Record<string, string> = { architecture: "Architektur", implementing: "Umsetzung", verifying: "Tests" };
 // Alte Labels (vor dem neuen Status-Modell) → neue
 const LEGACY: Record<string, string> = {
@@ -147,7 +150,7 @@ export function redact(text: string): string {
 
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
-type IssueState = { lostRetries?: number };
+type IssueState = { lostRetries?: number; shortLimitPauses?: number };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -268,6 +271,7 @@ async function initBoard(cfg: Config) {
 
 async function syncBoard(cfg: Config, url: string, status: string, step?: string) {
   if (!board || !cfg.project) return;
+  status = BOARD_ALIAS[status] ?? status;
   const optionId = board.status.options[STATUS[status]?.name];
   if (!optionId) return;
   const key = `${status}:${step ?? ""}`;
@@ -430,6 +434,70 @@ async function checkBuild(repo: string, issue: number, dir: string, prUrl?: stri
   return null;
 }
 
+// ---------- Nutzungslimit von Claude (5-Stunden- bzw. Wochenfenster) ----------
+
+/** Nach so vielen Minuten Stille im Protokoll gilt ein Lauf mit Limit-Meldung als hängend. */
+export const LIMIT_HANG_MINUTES = 10;
+/** Puffer nach der Rücksetzzeit, bevor es weitergeht. */
+export const LIMIT_RESUME_BUFFER_MS = 5 * 60_000;
+/** Ohne Rücksetzzeit in der Meldung: so lange warten und dann vorsichtig neu versuchen. */
+export const LIMIT_UNKNOWN_WAIT_MS = 30 * 60_000;
+/** So viele kurze Läufe (unter LIMIT_SHORT_RUN_MINUTES) hintereinander, die am Limit enden → Mensch entscheidet. */
+export const LIMIT_MAX_SHORT_PAUSES = 3;
+export const LIMIT_SHORT_RUN_MINUTES = 20;
+
+/**
+ * Hat Claude im Protokoll (claude.jsonl, Ende genügt) das Nutzungslimit gemeldet?
+ * Maßgeblich ist das letzte `rate_limit_event`: Status `rejected` = Limit erreicht.
+ * Liefert die Rücksetzzeit in ms (falls bekannt) und die Art des Fensters.
+ */
+export function limitHit(jsonlTail: string): { resetsAt: number | null; type: string } | null {
+  const lines = jsonlTail.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"rate_limit_event"')) continue;
+    let ev: any;
+    try { ev = JSON.parse(lines[i]); } catch { continue; }
+    if (ev?.type !== "rate_limit_event") continue;
+    const info = ev.rate_limit_info ?? {};
+    if (info.status !== "rejected") return null;
+    const r = Number(info.resetsAt);
+    return { resetsAt: Number.isFinite(r) && r > 0 ? r * 1000 : null, type: String(info.rateLimitType ?? "unbekannt") };
+  }
+  // Ohne strukturiertes Ereignis: Wortlaut der Limit-Meldung im letzten Ergebnis
+  const last = lines.slice(-20).join("\n");
+  if (/"type":"result"/.test(last) && /(hit your (usage )?limit|usage limit reached)/i.test(last)) return { resetsAt: null, type: "unbekannt" };
+  return null;
+}
+
+/** Bis wann die Factory wegen des Limits pausiert (ms). */
+export function limitPauseUntil(hit: { resetsAt: number | null }, now = Date.now()): number {
+  return hit.resetsAt ? Math.max(hit.resetsAt, now) + LIMIT_RESUME_BUFFER_MS : now + LIMIT_UNKNOWN_WAIT_MS;
+}
+
+const pauseFile = (cfg: Config) => join(cfg.dataDir, "state", "limit-pause.json");
+type LimitPause = { until: number; type: string; since: string };
+/** Aktive Pause (gilt für alle Repos und Phasen, denn alle Läufe teilen dasselbe Limit) oder null. */
+export function activeLimitPause(cfg: Config, now = Date.now()): LimitPause | null {
+  try {
+    const p: LimitPause = JSON.parse(readFileSync(pauseFile(cfg), "utf8"));
+    return Number.isFinite(p.until) && p.until > now ? p : null;
+  } catch { return null; }
+}
+function setLimitPause(cfg: Config, until: number, type: string) {
+  const cur = activeLimitPause(cfg);
+  if (cur && cur.until >= until) return; // nie verkürzen
+  mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
+  writeFileSync(pauseFile(cfg), JSON.stringify({ until, type, since: new Date().toISOString() }));
+  log("limit:paused", { until: new Date(until).toISOString(), type });
+}
+const clock = (ms: number) => new Date(ms).toLocaleString("de-DE", { timeZone: process.env.TZ || "Europe/Berlin", weekday: "short", hour: "2-digit", minute: "2-digit" });
+const pausedLabelReady = new Set<string>();
+async function ensurePausedLabel(repo: string) {
+  if (pausedLabelReady.has(repo)) return;
+  await gh(["label", "create", PAUSED_LABEL.name, "-R", repo, "--color", PAUSED_LABEL.color, "--description", PAUSED_LABEL.description, "--force"]);
+  pausedLabelReady.add(repo);
+}
+
 /** Wertet einen beendeten Container aus und räumt ihn weg. `reason` = Grund, warum der Runner ihn beendet hat. */
 async function finish(cfg: Config, c: Container, reason?: string) {
   const dir = jobDir(cfg, c.repo, c.issue);
@@ -448,7 +516,9 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   if (!problem && (c.exitCode !== 0 || result.is_error)) problem = `Claude Code wurde mit einem Fehler beendet (Exit-Code ${c.exitCode}).`;
   if (!problem && c.phase === "build" && status.status === "accepting") problem = await checkBuild(c.repo, c.issue, dir, status.pr);
   const ended = !problem;
-  const metricStatus = ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : "failed";
+  // Lauf ohne gültiges Ergebnis, weil das Nutzungslimit erreicht war → Pause statt Fehlschlag
+  const hit = ended ? null : limitHit(tail);
+  const metricStatus = ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : hit ? "paused" : "failed";
 
   log("job:finished", {
     repo: c.repo, issue: c.issue, phase: c.phase, exitCode: c.exitCode, status: metricStatus, problem,
@@ -477,6 +547,34 @@ async function finish(cfg: Config, c: Container, reason?: string) {
 
   if (ended) {
     setState(cfg, c.repo, c.issue, {});
+  } else if (hit) {
+    const until = limitPauseUntil(hit);
+    setLimitPause(cfg, until, hit.type);
+    const st = getState(cfg, c.repo, c.issue);
+    const short = Number.isFinite(seconds) && seconds < LIMIT_SHORT_RUN_MINUTES * 60;
+    const shortLimitPauses = short ? (st.shortLimitPauses ?? 0) + 1 : 0;
+    setState(cfg, c.repo, c.issue, { ...st, shortLimitPauses });
+    const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
+    const fenster = hit.type === "five_hour" ? "5-Stunden-Limit" : hit.type.startsWith("seven_day") ? "Wochenlimit" : "Nutzungslimit";
+    if (shortLimitPauses >= LIMIT_MAX_SHORT_PAUSES) {
+      await setStage(c.repo, issue, "failed");
+      await syncBoard(cfg, issue.url, "failed");
+      await comment(c.repo, c.issue, `failed:${c.phase}`,
+        `### ⚠️ Wiederholt sofort am Limit gestoppt\n\nDer Lauf ist ${shortLimitPauses}-mal hintereinander nach kurzer Zeit am ${fenster} von Claude gescheitert. ` +
+        `Die Factory macht nicht automatisch weiter, damit keine Endlosschleife entsteht. Bisherige Arbeit wird beim nächsten Versuch gesichert.\n\n` +
+        `_Schreib einen Kommentar, dann versucht die Factory es erneut (frühestens nach ${clock(until)})._`);
+    } else {
+      await ensurePausedLabel(c.repo);
+      await setStage(c.repo, issue, "paused");
+      await syncBoard(cfg, issue.url, "paused");
+      const lang = until - Date.now() > 12 * 3600_000;
+      await comment(c.repo, c.issue, `paused:${c.phase}`,
+        `### ⏸️ Pause wegen Limit\n\nDas ${fenster} von Claude ist erreicht. ` +
+        `Die Factory macht **automatisch um ${clock(until)}** weiter, genau dort, wo dieser Lauf aufgehört hat. Nicht gespeicherte Arbeit wird vorher gesichert.` +
+        (hit.resetsAt ? "" : " (Die Rücksetzzeit war nicht bekannt, daher ein vorsichtiger neuer Versuch in 30 Minuten.)") +
+        (lang ? "\n\n**Hinweis:** Die Pause dauert länger als 12 Stunden." : "") +
+        `\n\n_Du musst nichts tun._`);
+    }
   } else {
     let detail = typeof result.result === "string" ? result.result.slice(-1500) : "";
     if (!detail) detail = errTail.slice(-800);
@@ -677,7 +775,7 @@ async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean
   return false;
 }
 
-async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }) {
+async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }, limitPaused = false) {
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
     // Sub-Issues (z. B. Tickets aus /to-tickets) sind Teil ihrer Spec und keine eigenen Aufgaben
     .filter((i) => !i.parent);
@@ -746,11 +844,18 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     else if (answered && current === "question") { phase = (marker?.phase as Phase) ?? "check"; mode = "answer"; }
     else if (answered && current === "rejected") { phase = "check"; mode = "answer"; }
     else if (answered && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
+    else if (current === "paused") {                                                            // Limit-Pause vorbei → dort weitermachen
+      phase = (marker?.phase as Phase) ?? "build";
+      mode = phase === "accept" ? "new" : "retry";
+      if (phase === "build") prUrl = (await findPr(repo, issue.number, "open"))?.url;
+    }
     else if (answered && current === "review") {
       prUrl = (await findPr(repo, issue.number, "open"))?.url;
       if (prUrl) { phase = "build"; mode = "change-request"; }
     }
     if (!phase) continue;
+    // Während einer Limit-Pause startet nichts (alle Läufe teilen dasselbe Limit)
+    if (limitPaused) continue;
     // Ein gemeinsamer Platz-Pool für alle Phasen. Ohne freien Platz bleibt das Issue in seinem Status und kommt beim nächsten Durchlauf dran.
     if (slots.free <= 0) continue;
     if (lost && !(await lostJob(cfg, repo, issue))) continue;
@@ -762,7 +867,9 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
       await launch(cfg, repo, issue, "accept", mode, prUrl,
         `Abnahme-Runde: ${reworks + 1}${last ? " (letzte Runde: keine Rückgabe mehr. Bestanden → accepted, sonst unresolved)" : ""}`);
     } else {
-      await launch(cfg, repo, issue, phase, mode, prUrl);
+      await launch(cfg, repo, issue, phase, mode, prUrl, current === "paused"
+        ? "Fortsetzung nach einer Pause wegen des Nutzungslimits von Claude. Kein Fehler im Code: Mach genau dort weiter, wo der letzte Lauf aufgehört hat. Übernimm gesicherte Arbeit (Liste in diesem Prompt, falls vorhanden), baue fertige Tickets nicht neu."
+        : undefined);
     }
     slots.free--;
   }
@@ -778,6 +885,16 @@ async function tick(cfg: Config) {
     try {
       if (!c.running) { await finish(cfg, c); continue; }
       const minutes = (Date.now() - Date.parse(c.startedAt)) / 60000;
+      // Claude steht am Limit, beendet sich aber nicht → beenden; finish() erkennt das Limit und pausiert
+      const jsonl = join(jobDir(cfg, c.repo, c.issue), "claude.jsonl");
+      const quiet = existsSync(jsonl) ? (Date.now() - statSync(jsonl).mtimeMs) / 60000 : 0;
+      if (quiet >= LIMIT_HANG_MINUTES && limitHit(readJobFile(jsonl, 500_000) ?? "")) {
+        log("limit:hang", { repo: c.repo, issue: c.issue, quietMinutes: Math.round(quiet) });
+        await docker(["kill", c.name]).catch(() => {});
+        await finish(cfg, { ...c, running: false, exitCode: 137, finishedAt: new Date().toISOString() },
+          "Am Nutzungslimit von Claude stehen geblieben.");
+        continue;
+      }
       if (minutes > cfg.jobTimeoutMinutes) {
         log("job:timeout", { repo: c.repo, issue: c.issue, minutes: Math.round(minutes) });
         await docker(["kill", c.name]).catch(() => {});
@@ -791,14 +908,15 @@ async function tick(cfg: Config) {
   containers = (await listContainers()).filter((c) => c.running);
   const improving = await improveRunning(cfg);
   const slots = { free: cfg.maxParallel - containers.length - (improving ? 1 : 0) };
+  const limitPaused = !!activeLimitPause(cfg);
 
   // Ein fehlerhaftes Repo darf die anderen nicht blockieren
   for (const repo of cfg.repos) {
-    try { await tickRepo(cfg, repo, containers, slots); }
+    try { await tickRepo(cfg, repo, containers, slots, limitPaused); }
     catch (e) { log("repo:error", { repo, error: String(e) }); }
   }
 
-  await maybeImprove(cfg, slots.free).catch((e) => log("improve:error", { error: String(e) }));
+  if (!limitPaused) await maybeImprove(cfg, slots.free).catch((e) => log("improve:error", { error: String(e) }));
 }
 
 async function main() {

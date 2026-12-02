@@ -20,6 +20,7 @@ label "factory:approved"       "8250DF" "Factory: freigegeben, wartet auf freien
 label "factory:working"        "F9A03F" "Factory: in Arbeit (Architektur, Umsetzung, Tests)"
 label "factory:accepting"      "1D76DB" "Factory: unabhängige Abnahme läuft"
 label "factory:review"         "E99695" "Factory: PR bereit, du bist dran"
+label "factory:paused"         "FBCA04" "Factory: Pause wegen Claude-Nutzungslimit, geht automatisch weiter"
 label "factory:done"           "0E8A16" "Factory: gemergt"
 label "factory:failed"         "D93F0B" "Factory: technisch hängen geblieben"
 # Labels aus der ersten Version entfernen

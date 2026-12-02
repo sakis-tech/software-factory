@@ -146,6 +146,19 @@ Beim Zeitlimit beendet die Factory den Container sofort, der Agent kann nichts m
 
 Der neue Agent findet die Liste unter „Gesicherte Arbeit aus dem vorigen, abgebrochenen Lauf“ in seinem Auftrag und kümmert sich zuerst darum.
 
+## Wenn das Nutzungslimit von Claude erreicht ist
+
+Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochenlimit). Claude beendet sich dann mit Exit 1 und schreibt ins Protokoll (`claude.jsonl`) ein `rate_limit_event` mit `status: "rejected"` und der Rücksetzzeit `resetsAt`. Die Factory wertet das nicht als Fehler, sondern pausiert und macht danach von selbst weiter:
+
+- Endet ein Lauf ohne gültiges Ergebnis und ist das letzte `rate_limit_event` im Protokoll `rejected`, bekommt das Issue das Label `factory:paused` und einen Kommentar „Pause wegen Limit, geht um HH:MM weiter“. Auf dem Board bleibt die Karte in „In Arbeit“.
+- Bleibt Claude am Limit stehen, statt sich zu beenden (Limit-Meldung und 10 Minuten Stille im Protokoll), beendet der Runner den Lauf und pausiert genauso.
+- Die Pause gilt für alles (`<dataDir>/state/limit-pause.json`): Kein neuer Lauf startet, auch keine Prüfung, Abnahme oder Verbesserung, denn alle teilen dasselbe Limit.
+- 5 Minuten nach der Rücksetzzeit startet der Runner den Lauf in derselben Phase neu (Bau/Prüfung als „retry“, Abnahme neu). Vorher sichert der Entrypoint wie bei jedem Neustart nicht gespeicherte Arbeit (siehe unten). Ohne bekannte Rücksetzzeit wird nach 30 Minuten neu versucht.
+- Die Pause zählt nicht in `jobTimeoutMinutes`: Jeder neue Lauf hat wieder die volle Zeit.
+- Endet ein Lauf dreimal hintereinander nach weniger als 20 Minuten wieder am Limit, steht er auf „Fehlgeschlagen“ und ein Mensch entscheidet (keine Endlosschleife).
+- Der Leiter-Chat (`extras/factory-lead`) bleibt bei `paused` still, die Statusseite zeigt „Pause wegen Limit“ in Gelb.
+- Neue Projekte bekommen das Label über `scripts/add-repo.sh`; in bestehenden legt der Runner es beim ersten Bedarf an.
+
 ## Zusätze (optional)
 
 Unter `extras/` liegen zwei Helfer, die nur lesen bzw. Chats starten. Den Runner selbst ändern sie nicht.

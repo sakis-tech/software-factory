@@ -67,6 +67,7 @@ while true; do
     if [ "$first" = 1 ] && [ -z "$old" ]; then continue; fi  # Beim allerersten Start nur merken
     case "$stage" in
       question|failed|rejected|review) act "$nr" "$title" "$stage" ;;
+      # paused (Limit-Pause) bewusst still: der Runner macht von selbst weiter, ein Chat würde selbst am Limit scheitern
       done) archive "$nr" ;;
     esac
   done < <(echo "$json" | jq -r '.[] | [.number, .state, .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')

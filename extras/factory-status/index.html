@@ -98,7 +98,7 @@ const ago = (ts, now) => {
 const dur = (sec) => sec < 3600 ? `${Math.floor(sec / 60)} Min` : `${Math.floor(sec / 3600)} Std ${Math.floor((sec % 3600) / 60)} Min`;
 const clock = (ts) => ts ? new Date(ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "";
 const stageLevel = { working: "ok", accepting: "ok", checking: "ok", approved: "idle", new: "idle", done: "idle",
-  question: "wait", review: "wait", rejected: "bad", failed: "bad" };
+  question: "wait", review: "wait", rejected: "bad", failed: "bad", paused: "warn" };
 const SERVICE_DE = { "software-factory": "Factory (Runner)", "factory-lead": "Factory-Wächter", "claude-remote": "Claude Remote Control" };
 const COLORS = { ok: "#1f9d55", warn: "#c98a04", bad: "#d23c3c", wait: "#2f6fd6", idle: "#7a828c" };
 let lastOk = 0;
