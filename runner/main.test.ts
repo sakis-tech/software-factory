@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -260,6 +260,52 @@ test("GitHub kurz nicht erreichbar: Lauf kommt beim Wiederholen trotzdem nur ein
   await finish(config, c); // nächster Durchlauf, GitHub wieder da
   assert.equal(readFileSync(metrics, "utf8").trim().split("\n").length, 1);
   assert.equal(readdirSync(join(config.dataDir, "runs")).length, 1);
+});
+
+// ---------- Netzausfall ----------
+
+const netError = JSON.stringify({ type: "result", subtype: "factory-total", is_error: true, num_turns: 39,
+  result: "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)" });
+
+test("networkHit: nur ein Fehler-Ergebnis mit Netzfehler in der letzten Zeile zählt", () => {
+  assert.deepEqual(networkHit(netError, 1000), { resetsAt: 1000 + NETWORK_WAIT_MS, type: "network" });
+  assert.ok(networkHit(JSON.stringify({ type: "result", is_error: true, result: "getaddrinfo ENOTFOUND api.github.com" })));
+  // Kein Fehler, anderes Problem oder Netzfehler nur weiter oben im Protokoll → kein Netzausfall
+  assert.equal(networkHit(JSON.stringify({ type: "result", is_error: false, result: "Test meldete ECONNREFUSED, behoben" })), null);
+  assert.equal(networkHit(JSON.stringify({ type: "result", is_error: true, result: "Claude Code wurde beendet" })), null);
+  assert.equal(networkHit(netError + "\n" + result()), null);
+  assert.equal(networkHit(""), null);
+  assert.equal(networkHit("{kaputt"), null);
+});
+
+test("networkBackoffMs: 10, 20, 40 Minuten, dann je 1 Stunde", () => {
+  assert.deepEqual([1, 2, 3, 4, 9].map((a) => networkBackoffMs(a) / 60_000), [10, 20, 40, 60, 60]);
+});
+
+test("Lauf am Netzausfall gescheitert → Pause statt Fehlschlag, ohne Kommentar", async () => {
+  const r = await finishRun("build", { "status.json": '{"status":"working","step":"implementing"}', "claude.jsonl": netError + "\n" }, 1);
+  assert.equal(r.metric.status, "paused");
+  assert.equal(r.failedComment, "");
+  const pause = JSON.parse(readFileSync(join(r.dir, "..", "..", "state", "limit-pause.json"), "utf8"));
+  assert.equal(pause.type, "network");
+});
+
+test("Netzausfall und GitHub weg: Wiederholen von finish() zählt die kurze Pause nur einmal", async () => {
+  const config = cfg();
+  const dir = join(config.dataDir, "jobs", "a__b__7");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "status.json"), '{"status":"working","step":"implementing"}');
+  writeFileSync(join(dir, "claude.jsonl"), netError + "\n");
+  const c = { name: "sf-a-b-7", repo: "a/b", issue: 7, phase: "build" as const, mode: "new" as const, running: false,
+    startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 1 };
+  calls.length = 0;
+  githubDown = true;
+  try {
+    for (let i = 0; i < 3; i++) await assert.rejects(finish(config, c));
+  } finally { githubDown = false; }
+  await finish(config, c);
+  assert.ok(!calls.some((x) => x.cmd[1] === "issue" && x.cmd[2] === "comment"), "kein „failed“ nach drei Wiederholungen desselben Laufs");
+  assert.equal(JSON.parse(readFileSync(join(config.dataDir, "metrics.jsonl"), "utf8").trim()).status, "paused");
 });
 
 // ---------- Warteschlange für Browser-Tests ----------

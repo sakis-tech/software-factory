@@ -150,7 +150,7 @@ export function redact(text: string): string {
 
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
-type IssueState = { lostRetries?: number; shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string };
+type IssueState = { lostRetries?: number; shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string; pausedRun?: string };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -481,6 +481,28 @@ export function limitHit(jsonlTail: string): { resetsAt: number | null; type: st
   return null;
 }
 
+// ---------- Netzausfall (wie eine Limit-Pause behandelt) ----------
+
+/** So lange wartet die Factory nach einem Netzfehler (plus LIMIT_RESUME_BUFFER_MS), bevor der Wecker nachfragt. */
+export const NETWORK_WAIT_MS = 5 * 60_000;
+const NETWORK_ERROR = /can't reach the api server|connection error|EAI_AGAIN|ENOTFOUND|ECONNREFUSED|ECONNRESET|ETIMEDOUT|connection_failed/i;
+/**
+ * Ist der Lauf an einem Netzfehler gescheitert (z. B. „API Error: Can't reach the API server … (EAI_AGAIN)“)?
+ * Maßgeblich ist nur die letzte Zeile des Protokolls: ein Ergebnis mit `is_error` und Netzfehler im Text.
+ * Ein Netzaussetzer ist kein Fehler der Spec oder des Codes: Die Factory pausiert und macht danach selbst weiter.
+ */
+export function networkHit(jsonlTail: string, now = Date.now()): { resetsAt: number; type: string } | null {
+  const last = jsonlTail.trim().split("\n").pop() ?? "";
+  let ev: any;
+  try { ev = JSON.parse(last); } catch { return null; }
+  if (ev?.type !== "result" || !ev.is_error || typeof ev.result !== "string") return null;
+  return NETWORK_ERROR.test(ev.result) ? { resetsAt: now + NETWORK_WAIT_MS, type: "network" } : null;
+}
+/** Wartezeit, wenn das Netz beim Nachfragen noch weg ist: 10 min, 20 min, 40 min, dann je 1 h. Nie aufgeben. */
+export function networkBackoffMs(attempt: number): number {
+  return Math.min(10 * 60_000 * 2 ** Math.max(0, attempt - 1), 3600_000);
+}
+
 export type LimitWindow = { utilization: number; resetsAt: number; status: string };
 export type Limits = { at: number; windows: Record<string, LimitWindow> };
 /** Letzter bekannter Stand beider Limit-Fenster aus einem Protokoll (Auslastung 0..1, Rücksetzzeit in ms). */
@@ -601,7 +623,8 @@ async function wakeLimitPause(cfg: Config): Promise<boolean> {
     return false;
   }
   const attempt = (stored.attempt ?? 0) + 1;
-  const until = probe.hit?.resetsAt ? limitPauseUntil(probe.hit) : Date.now() + backoffMs(attempt);
+  const wait = stored.type === "network" && !probe.hit ? networkBackoffMs(attempt) : backoffMs(attempt);
+  const until = probe.hit?.resetsAt ? limitPauseUntil(probe.hit) : Date.now() + wait;
   rmSync(pauseFile(cfg), { force: true });
   setLimitPause(cfg, until, probe.hit?.type ?? stored.type, { attempt, reason: probe.ok ? "noch gesperrt" : "keine Antwort" });
   return true;
@@ -662,8 +685,8 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   if (!problem && (c.exitCode !== 0 || result.is_error)) problem = `Claude Code wurde mit einem Fehler beendet (Exit-Code ${c.exitCode}).`;
   if (!problem && c.phase === "build" && status.status === "accepting") problem = await checkBuild(c.repo, c.issue, dir, status.pr);
   const ended = !problem;
-  // Lauf ohne gültiges Ergebnis, weil das Nutzungslimit erreicht war → Pause statt Fehlschlag
-  const hit = ended ? null : limitHit(tail);
+  // Lauf ohne gültiges Ergebnis, weil das Nutzungslimit erreicht war oder das Netz weg war → Pause statt Fehlschlag
+  const hit = ended ? null : limitHit(tail) ?? networkHit(tail);
   const metricStatus = ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : hit ? "paused" : "failed";
 
   log("job:finished", {
@@ -680,16 +703,19 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     setLimitPause(cfg, until, hit.type);
     const st = getState(cfg, c.repo, c.issue);
     const short = Number.isFinite(seconds) && seconds < LIMIT_SHORT_RUN_MINUTES * 60;
-    const shortLimitPauses = short ? (st.shortLimitPauses ?? 0) + 1 : 0;
+    // Nur einmal je Lauf zählen: Wirft ein GitHub-Aufruf unten (bei Netzausfall wahrscheinlich), läuft finish() erneut.
+    const pausedRun = `${c.name}@${c.finishedAt}`;
+    const shortLimitPauses = st.pausedRun === pausedRun ? (st.shortLimitPauses ?? 0) : short ? (st.shortLimitPauses ?? 0) + 1 : 0;
     // Phase und Art des Auftrags merken: Nach der Pause geht es genau damit weiter (ohne Issue-Kommentar)
-    setState(cfg, c.repo, c.issue, { ...st, shortLimitPauses, pausedPhase: c.phase, pausedMode: c.mode });
+    setState(cfg, c.repo, c.issue, { ...st, shortLimitPauses, pausedPhase: c.phase, pausedMode: c.mode, pausedRun });
     const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
     const fenster = hit.type === "five_hour" ? "5-Stunden-Limit" : hit.type.startsWith("seven_day") ? "Wochenlimit" : "Nutzungslimit";
+    const grund = hit.type === "network" ? "an einem Netzausfall (Claude oder GitHub nicht erreichbar)" : `am ${fenster} von Claude`;
     if (shortLimitPauses >= LIMIT_MAX_SHORT_PAUSES) {
       await setStage(c.repo, issue, "failed");
       await syncBoard(cfg, issue.url, "failed");
       await comment(c.repo, c.issue, `failed:${c.phase}`,
-        `### ⚠️ Wiederholt sofort am Limit gestoppt\n\nDer Lauf ist ${shortLimitPauses}-mal hintereinander nach kurzer Zeit am ${fenster} von Claude gescheitert. ` +
+        `### ⚠️ Wiederholt sofort ${hit.type === "network" ? "am Netz" : "am Limit"} gestoppt\n\nDer Lauf ist ${shortLimitPauses}-mal hintereinander nach kurzer Zeit ${grund} gescheitert. ` +
         `Die Factory macht nicht automatisch weiter, damit keine Endlosschleife entsteht. Bisherige Arbeit wird beim nächsten Versuch gesichert.\n\n` +
         `_Schreib einen Kommentar, dann versucht die Factory es erneut (frühestens nach ${clock(until)})._`);
     } else {

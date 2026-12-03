@@ -20,7 +20,7 @@ QUIET_HANG = 20 * 60   # so lange ohne Lebenszeichen → "hängt vermutlich"
 STATUS_DE = {
     "new": "Neu", "checking": "In Prüfung", "question": "Rückfrage", "rejected": "Abgelehnt",
     "approved": "Freigegeben", "working": "In Arbeit", "accepting": "Abnahme", "review": "Review",
-    "done": "Fertig", "failed": "Fehlgeschlagen", "paused": "Pause (Limit)",
+    "done": "Fertig", "failed": "Fehlgeschlagen", "paused": "Pause (Limit/Netz)",
 }
 STEP_DE = {"architecture": "Architektur", "implementing": "Umsetzung", "verifying": "Tests"}
 PHASE_DE = {"check": "Prüfung", "build": "Bau", "accept": "Abnahme"}
@@ -485,6 +485,9 @@ def build_status():
             detail = f"Das 5-Stunden-Limit ist fast aufgebraucht. Der nächste Schritt startet automatisch um {datetime.fromtimestamp(lp['until']).strftime('%H:%M')}, damit er nicht mittendrin abgeschnitten wird. Du musst nichts tun."
         else:
             detail = (f"#{p['number']} {p['title']}: " if p else "") + f"Das {art} von Claude ist erreicht, die Factory {wann}. Du musst nichts tun."
+        if lp and lp["type"] == "network":
+            title = "Pause wegen Netzausfall"
+            detail = (f"#{p['number']} {p['title']}: " if p else "") + f"Claude oder GitHub war nicht erreichbar. Die Factory prüft das Netz und {wann}. Du musst nichts tun."
     elif waiting:
         i = waiting[0]
         level, title = "wait", "Wartet auf dich"
