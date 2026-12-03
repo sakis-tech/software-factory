@@ -101,6 +101,8 @@ Das Speicherlimit eines laufenden Containers lässt sich ohne Neustart anheben: 
 
 Teil-Agenten starten ihre Browser-Tests gern gleichzeitig. Jeder Lauf bringt einen eigenen Dev-Server und mehrere Browser mit, zusammen reicht der Speicher des Containers dann nicht. Deshalb läuft im Job-Container immer nur eine feste Zahl an Testläufen gleichzeitig. Jeder weitere wartet und meldet „Warte auf freien Platz für Browser-Tests …“.
 
+Die Warteschlange deckt nur Browser-Tests ab. App-Bau (`npm run build`) und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/implement-spec` höchstens 2 Teil-Agenten gleichzeitig. Sie prüfen nur, was ihr Ticket berührt, und den Bau und die volle Suite übernimmt der Merger. Belegt bei PROJ-10 (2026-12-03): 4 Teil-Agenten parallel, 18 Prozesse wegen Speichermangel beendet.
+
 Die Zahlen stehen in `/etc/software-factory/config.json` und gelten ab dem nächsten gestarteten Lauf:
 
 ```json
@@ -165,6 +167,7 @@ Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochen
 
 ## Nach jedem Feature: /retro und Verbesserungs-Lauf
 
+- **Kosten je Lauf:** Die Gesamtzeile `factory-total` in `claude.jsonl` zählt je Claude-Sitzung nur deren höchsten `total_cost_usd`, weil der Wert innerhalb einer Sitzung schon aufläuft. Bis 2026-12-03 wurden alle Zwischenstände addiert; ältere Einträge in `runs/` und `metrics.jsonl` sind deshalb zu hoch (z. B. PROJ-10-Bau 1.489 $ statt rund 89 $).
 - **Protokoll-Archiv:** Der Runner kopiert nach jedem Lauf `claude.jsonl` nach `<dataDir>/archive/<owner>__<repo>__<n>/<zeit>__<phase>.jsonl` (inklusive Teil-Agenten). Sonst wäre es beim nächsten Versuch überschrieben bzw. nach dem Merge gelöscht. Aufbewahrung 90 Tage.
 - **/retro (Matt Pococks Skill) für das Projekt:** `extras/factory-lead` startet nach jedem Merge (Status `done`) einen Chat in der Claude-App mit `/mattpocock-skills:retro`. Er wertet die archivierten Läufe, Issue und PR aus und legt dem Menschen Vorschläge vor; umgesetzt wird erst nach Zustimmung, Regeln fürs Code-Review landen in `CODING_STANDARDS.md`. Abschalten: `FACTORY_LEAD_RETRO_CMD=` (leer).
 - **Verbesserungs-Lauf für die Factory selbst:** Mit `"improve": { "afterEachFeature": true }` in der Config startet der Runner nach jedem Merge den Verbesserungs-Lauf (`image/improve.sh`, Playbook `playbooks/improve.md`). Er öffnet im Factory-Repo (`factoryRepo`) einen PR „Verbesserung: …“ oder ein Issue „Factory-Auswertung …“. Mit `FACTORY_LEAD_FACTORY_REPO` startet `extras/factory-lead` für jeden neuen PR „Verbesserung …“ einen Chat, der ihn dem Menschen vorstellt. Gemergt wird nur mit Zustimmung, danach `factory-rollout`.

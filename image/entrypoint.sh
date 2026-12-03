@@ -166,10 +166,14 @@ $(cat /work/prompt.md)"; CODE=$?
 
 $(step_text finish)"; CODE=$?
   fi
-  # Eine Gesamtzeile für den Runner: Kosten, Schritte und Dauer aller Aufrufe zusammen
-  jq -s -c '[.[] | select(.type == "result")] | {type: "result", subtype: "factory-total",
+  # Eine Gesamtzeile für den Runner: Kosten, Schritte und Dauer aller Aufrufe zusammen.
+  # total_cost_usd ist je Sitzung ein laufender Gesamtwert, und eine Sitzung schreibt mehrere result-Zeilen
+  # (jede Hintergrund-Meldung startet einen neuen Zug). Darum je Sitzung nur den höchsten Wert zählen, sonst
+  # erscheint z. B. ein Bau für ~90 $ als ~1.500 $ (PROJ-10, sakis-tech#120).
+  jq -s -c '[.[] | select(.type == "result" and .subtype != "factory-total")] | {type: "result", subtype: "factory-total",
       is_error: (map(.is_error // false) | any), num_turns: (map(.num_turns // 0) | add // 0),
-      duration_ms: (map(.duration_ms // 0) | add // 0), total_cost_usd: (map(.total_cost_usd // 0) | add // 0),
+      duration_ms: (map(.duration_ms // 0) | add // 0),
+      total_cost_usd: (group_by(.session_id) | map(map(.total_cost_usd // 0) | max) | add // 0),
       result: (last.result // "")}' /work/claude.jsonl >> /work/claude.jsonl 2>/dev/null
 else
   log "Starte Claude Code ($MODEL, Phase: $PHASE, Workflow: $WORKFLOW) für $REPO#$ISSUE auf $BRANCH"
