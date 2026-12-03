@@ -54,7 +54,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .tl .detail { display: block; color: var(--bad); font-size: 13px; }
 a { color: var(--wait); }
 .grid2 { display: grid; gap: 14px; }
-#tickets { display: grid; gap: 14px; } #tickets:empty { display: none; }
+
 .tk { display: grid; grid-template-columns: 1.4em 1fr max-content; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); align-items: baseline; }
 .tk:first-of-type { border-top: 0; }
 .tk .ic { color: var(--c); font-weight: 700; text-align: center; }
@@ -64,39 +64,93 @@ a { color: var(--wait); }
 .sum b { font-size: 18px; }
 .note { font-size: 12px; color: var(--muted); margin: 10px 0 0; }
 @media (min-width: 720px) { .grid2 { grid-template-columns: 1fr 1fr; } }
+.top { display: grid; gap: 14px; }
+.svc { display: flex; flex-wrap: wrap; gap: 6px; }
+.svc .pill { font-weight: 500; }
+.one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.tl .row { padding: 6px 0; }
+.tl .cnt { color: var(--muted); font-size: 13px; }
+.col { display: grid; gap: 14px; align-content: start; min-height: 0; }
+.empty { color: var(--muted); }
+/* Ab Bildschirmbreite: alles auf einen Blick, die Seite selbst scrollt nicht */
+@media (min-width: 1100px) {
+  html, body { height: 100%; }
+  body { padding: 12px 16px; overflow: hidden; font-size: 14px; }
+  main { max-width: none; height: 100%; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  .card { padding: 12px 14px; }
+  h2 { margin-bottom: 8px; }
+  .top { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; }
+  .top > .card:not(.hero) { display: flex; flex-direction: column; justify-content: center; }
+  .top > .card { padding-top: 10px; padding-bottom: 10px; }
+  .hero h1 { font-size: 21px; }
+  .hero p { margin-top: 2px; }
+  .stats { display: flex; justify-content: space-around; gap: 12px; }
+  .stats > div { display: flex; gap: 6px; align-items: baseline; }
+  .stats b { display: inline; }
+  .legend { font-size: 13px; margin-top: 8px; }
+  .steps { margin-top: 8px; font-size: 12px; }
+  .sum b { font-size: 16px; }
+  .note { margin-top: 6px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1.1fr); gap: 12px; min-height: 0; }
+  .col { grid-auto-rows: max-content; overflow: hidden; }
+  .col.fill { display: flex; flex-direction: column; }
+  .col.fill > .card { min-height: 0; display: flex; flex-direction: column; }
+  .col.fill > .grow { flex: 1 1 0; }
+  .scroll { overflow-y: auto; min-height: 0; flex: 1 1 auto; scrollbar-width: thin; }
+  .tk { padding: 5px 0; }
+  .tk .t { min-width: 0; }
+  .row { padding: 5px 0; }
+  .kv { gap: 4px 12px; }
+  .stats b { font-size: 18px; }
+  .meta { text-align: right; margin: 0; }
+}
+/* Niedrige Bildschirme (z. B. Laptop 1366 × 768): enger setzen */
+@media (min-width: 1100px) and (max-height: 860px) {
+  body { font-size: 13px; padding: 10px 14px; }
+  main, .cols, .top, .col { gap: 10px; }
+  .card { padding: 10px 12px; }
+  .tk, .row { padding: 3px 0; }
+  .kv { gap: 2px 12px; }
+  h2 { font-size: 12px; margin-bottom: 6px; }
+  .bar, .sbar { margin-top: 6px; }
+}
 </style>
 </head>
 <body>
 <main>
-  <section class="card hero idle" id="hero">
-    <div class="dot"></div>
-    <div><h1 id="title">Lade …</h1><p id="detail"></p></div>
-  </section>
-
-  <section class="card" id="jobCard" hidden>
-    <h2>Aktueller Lauf</h2>
-    <dl class="kv" id="job"></dl>
-    <div class="bar" id="barWrap"><div id="bar"></div></div>
-  </section>
-
-  <section class="card" id="limitCard" hidden>
-    <h2>Claude-Limits</h2>
-    <div id="limits"></div>
-    <p class="note" id="limitNote"></p>
-  </section>
-
-  <div id="tickets"></div>
-
-  <div class="grid2">
-    <section class="card"><h2>Features</h2><div id="issues"></div></section>
-    <section class="card"><h2>Dienste</h2><div id="services"></div></section>
+  <div class="top">
+    <section class="card hero idle" id="hero">
+      <div class="dot"></div>
+      <div><h1 id="title">Lade …</h1><p id="detail"></p></div>
+    </section>
+    <section class="card"><h2>Heute</h2><div class="stats" id="today"></div></section>
+    <section class="card"><h2>Dienste</h2><div class="svc" id="services"></div><p class="meta" id="meta" style="margin-top:6px"></p></section>
   </div>
 
-  <section class="card"><h2>Heute</h2><div class="stats" id="today"></div></section>
+  <div class="cols">
+    <div class="col">
+      <section class="card" id="jobCard" hidden>
+        <h2>Aktueller Lauf</h2>
+        <dl class="kv" id="job"></dl>
+        <div class="bar" id="barWrap"><div id="bar"></div></div>
+      </section>
+      <section class="card" id="noJob" hidden><h2>Aktueller Lauf</h2><p class="empty" style="margin:0">Gerade läuft kein Lauf.</p></section>
+      <section class="card" id="limitCard" hidden>
+        <h2>Claude-Limits</h2>
+        <div id="limits"></div>
+        <p class="note" id="limitNote"></p>
+      </section>
+    </div>
 
-  <section class="card tl"><h2>Letzte Ereignisse</h2><div id="timeline"></div></section>
+    <div class="col fill" id="tickets"></div>
 
-  <p class="meta" id="meta"></p>
+    <div class="col fill">
+      <section class="card"><h2>Features</h2><div id="issues" class="scroll"></div></section>
+      <section class="card tl grow"><h2>Letzte Ereignisse</h2><div id="timeline" class="scroll"></div></section>
+    </div>
+  </div>
+
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -132,11 +186,12 @@ function render(d) {
 
   const j = d.jobs.find((x) => x.running);
   $("jobCard").hidden = !j;
+  $("noJob").hidden = !!j;
   if (j) {
     const elapsed = now - (j.started || now), quiet = now - (j.lastSign || now);
     const qlvl = quiet >= d.quietHangMin * 60 ? "bad" : quiet >= d.quietWarnMin * 60 ? "warn" : "ok";
     $("job").innerHTML = `
-      <dt>Feature</dt><dd>#${j.issue} ${esc((d.issues.find((i) => i.number === j.issue) || {}).title || "")}</dd>
+      <dt>Feature</dt><dd>#${j.issue} ${esc(((d.issues.find((i) => i.number === j.issue) || {}).title || "").replace(/\s*\(.*\)\s*$/, ""))}</dd>
       <dt>Phase</dt><dd>${esc(j.phaseDe || "–")}${j.phase === "build" && j.stepDe ? " · " + esc(j.stepDe) : ""}</dd>
       ${j.summary ? `<dt>Stand</dt><dd>${esc(j.summary)}</dd>` : ""}
       <dt>Zuletzt</dt><dd>${esc(j.activity || "–")}</dd>
@@ -182,33 +237,37 @@ function render(d) {
     const f = d.issues.find((i) => i.number === t.issue) || {};
     const cnt = {}; ORDER.forEach((k) => (cnt[k] = t.items.filter((i) => i.state === k).length));
     const built = cnt.done + cnt.merging + cnt.built;
-    return `<section class="card"><h2>Aufgaben · #${t.issue} ${esc(f.title || "")}</h2>
+    return `<section class="card grow"><h2 class="one" title="${esc(f.title || "")}">Aufgaben · #${t.issue} ${esc((f.title || "").replace(/\s*\(.*\)\s*$/, ""))}</h2>
       <div class="sum"><span><b>${cnt.done} von ${t.total}</b> fertig</span><span class="meta">${built} von ${t.total} gebaut</span></div>
       <div class="sbar">${ORDER.filter((k) => k !== "open").map((k) => `<div class="${TK[k][0]}" style="width:${t.total ? (cnt[k] / t.total) * 100 : 0}%"></div>`).join("")}</div>
       <div class="legend">${ORDER.map((k) => `<span class="${TK[k][0]}${cnt[k] ? "" : " zero"}"><i>${TK[k][1]}</i><b>${cnt[k]}</b> ${TK[k][2]}</span>`).join("")}</div>
-      <div style="margin-top:12px">${t.items.map((i) => `
+      <div class="scroll" style="margin-top:10px">${t.items.map((i) => `
         <div class="tk ${TK[i.state][0]} ${i.state}"><span class="ic">${TK[i.state][1]}</span>
-        <span><a href="${esc(i.url)}" target="_blank" rel="noopener">#${i.number}</a> ${esc(i.title)}</span>
+        <span class="t" title="${esc(i.title)}"><a href="${esc(i.url)}" target="_blank" rel="noopener">#${i.number}</a> ${esc(i.title)}</span>
         <span class="r">${TK[i.state][2]}${i.at && i.state === "done" ? " " + clock(i.at) : ""}</span></div>`).join("")}</div>
-      <p class="steps">So läuft jede Aufgabe: <b>● wird gebaut</b> (ein Helfer schreibt den Code, mehrere gleichzeitig) → <b>◐ gebaut, wartet</b> → <b>⇄ wird zusammengeführt</b> (in das Feature eingefügt und geprüft, immer nur eine nach der anderen) → <b>✓ fertig</b>. Wenn alle Aufgaben fertig sind, prüft die Factory das ganze Feature und öffnet den Pull Request.</p>
+      <p class="steps">Ablauf je Aufgabe: <b>● wird gebaut</b> (mehrere gleichzeitig) → <b>◐ wartet</b> → <b>⇄ wird zusammengeführt</b> (eine nach der anderen) → <b>✓ fertig</b>. Sind alle fertig, prüft die Factory das ganze Feature und öffnet den Pull Request.</p>
     </section>`;
-  }).join("");
+  }).join("") || `<section class="card"><h2>Aufgaben</h2><p class="empty" style="margin:0">Gerade wird kein Feature gebaut.</p></section>`;
 
   $("issues").innerHTML = d.issues.length ? d.issues.map((i) => `
-    <div class="row"><span><a href="${esc(i.url)}" target="_blank" rel="noopener">#${i.number}</a> ${esc(i.title)}</span>
+    <div class="row"><span class="one" title="${esc(i.title)}"><a href="${esc(i.url)}" target="_blank" rel="noopener">#${i.number}</a> ${esc(i.title.replace(/\s*\(.*\)\s*$/, ""))}</span>
     <span class="pill ${stageLevel[i.stage] || "idle"}">${esc(i.stageDe)}</span></div>`).join("") : `<p class="meta">Noch keine Features.</p>`;
 
   $("services").innerHTML = d.services.map((s) => `
-    <div class="row"><span>${esc(SERVICE_DE[s.name] || s.name)}</span>
-    <span class="r"><span class="pill ${s.active ? "ok" : "bad"}">${s.active ? "läuft" : "aus"}</span> ${s.active && s.since ? "seit " + ago(s.since, now).replace("vor ", "") : ""}</span></div>`).join("");
+    <span class="pill ${s.active ? "ok" : "bad"}" title="${s.active && s.since ? "läuft seit " + ago(s.since, now).replace("vor ", "") : "aus"}">${s.active ? "●" : "✕"} ${esc(SERVICE_DE[s.name] || s.name)}</span>`).join("");
 
   $("today").innerHTML = `<div><b>${d.today.runs}</b><span>Läufe</span></div>
     <div><b>${d.today.failed}</b><span>fehlgeschlagen</span></div>
-    <div><b>${d.today.costUsd.toLocaleString("de-DE", { minimumFractionDigits: 2 })} $</b><span>Kosten (Listenpreis)</span></div>`;
+    <div><b>${d.today.costUsd.toLocaleString("de-DE", { minimumFractionDigits: 2 })} $</b><span>Kosten</span></div>`;
 
-  $("timeline").innerHTML = d.timeline.length ? d.timeline.map((e) => `
-    <div class="row"><span>${e.bad ? "⚠️ " : ""}${esc(e.text)}${e.detail ? `<span class="detail">${esc(e.detail)}</span>` : ""}</span>
-    <span class="r">${clock(e.ts)}</span></div>`).join("") : `<p class="meta">Keine Ereignisse.</p>`;
+  const groups = [];
+  for (const e of d.timeline) {
+    const g = groups[groups.length - 1];
+    if (g && g.text === e.text && g.detail === e.detail) { g.n++; g.first = e.ts; } else groups.push({ ...e, n: 1, first: e.ts });
+  }
+  $("timeline").innerHTML = groups.length ? groups.map((e) => `
+    <div class="row"><span>${e.bad ? "⚠️ " : ""}${esc(e.text)}${e.n > 1 ? ` <span class="cnt">×${e.n}</span>` : ""}${e.detail ? `<span class="detail">${esc(e.detail)}</span>` : ""}</span>
+    <span class="r">${e.n > 1 ? clock(e.first) + "–" : ""}${clock(e.ts)}</span></div>`).join("") : `<p class="meta">Keine Ereignisse.</p>`;
 }
 
 async function tick() {
