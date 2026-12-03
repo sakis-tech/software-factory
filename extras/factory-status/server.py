@@ -312,7 +312,7 @@ def tickets(repo, issue):
         if c["head"].lower().startswith("merge") and not TICKET_REF.search(c["head"]):
             continue
         m = TICKET_REF.search(c["head"])
-        if m and c["head"].lower().startswith("merge: ticket"):
+        if m and re.match(r"^\s*merge:?\s+ticket\b", c["head"], re.I):
             done_at.setdefault(int(m.group(1)), c["ts"])
             continue
         cw = words(c["head"])
