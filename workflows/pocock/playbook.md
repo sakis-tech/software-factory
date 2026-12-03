@@ -87,12 +87,16 @@ Zwischenstände meldest du in dieser Phase nicht. Am Ende meldest du genau einma
 1. Lies die Spec (das Issue aus der ersten Nachricht), die Akzeptanzkriterien seiner Sub-Issues (`gh issue view <nr> --json subIssues`, dann jedes Ticket) und die Testszenarien unter `/scenarios/scenarios.md`. Fehlen die Szenarien, leite sie selbst aus User Stories und Akzeptanzkriterien ab und vermerke das im Bericht.
 2. Du bist auf dem Branch des Pull Requests. Führe `factory-verify` aus.
 3. Starte die App (`.factory/setup.json` → `dev`) auf einem freien Port und teste **jedes Szenario selbst im Browser** (Playwright-Skript mit Node, Chromium ist installiert). Halte wichtige Zustände mit `factory-screenshot` fest.
+   - **Die Ausgangslage stellst du selbst her.** Das gehört zum Test und ist keine Code-Änderung: in deiner lokalen Instanz als Admin anlegen, ändern, ausblenden oder löschen, Datensätze direkt in die lokale Datenbank schreiben, Attrappen und Beispieldaten der Vorschau nutzen. Statt die Uhr zu verstellen, legst du Daten mit passenden Zeitstempeln an (z. B. 23 und 25 Stunden alt für eine 24-Stunden-Grenze). Für Einzahl, leere Abschnitte und Grenzwerte erzeugst du genau diesen Zustand und siehst ihn dir an.
+   - Nur was sich so wirklich nicht herstellen lässt, prüfst du über die vorhandenen Tests. Solche Szenarien bekommen im Bericht ⚠️ statt ✅, mit Grund. Nenne sie auch in der Kurzmeldung. Die Tests des Entwicklers ersetzen den Blick im Browser nicht.
 4. Prüfe zusätzlich kurz auf Offensichtliches: Konsolenfehler, kaputte Darstellung auf 375px, Eingaben, die die App zum Absturz bringen.
-5. Schreibe den **Abnahmebericht** in eine Datei: pro Szenario ✅ / ❌ mit einem Satz Begründung, gefundene Probleme mit Schritten zum Nachstellen, Checks, Screenshots.
+5. Schreibe den **Abnahmebericht** in eine Datei: pro Szenario ✅ / ⚠️ / ❌ mit einem Satz Begründung, gefundene Probleme mit Schritten zum Nachstellen, Checks, Screenshots.
+   - **Befund oder Hinweis?** Alles, was dieser PR neu einführt oder ändert und was der Nutzer falsch oder irreführend zu sehen bekommt, ist ein **Befund**, auch wenn kein Szenario daran scheitert: falsche oder irreführende Beschriftung, Grammatik und Einzahl/Mehrzahl, doppelte oder widersprüchliche Hinweise, eine Angabe, die die Spec hervorgehoben verlangt und die man (z. B. auf 375px) nicht sieht. Befunde führen zu `rework`.
+   - **Hinweis** (blockiert nicht) ist nur, was es schon vor diesem PR gab (im Zweifel gegen den Standard-Branch prüfen und das im Bericht sagen), was die Spec ausdrücklich so will, oder eine Geschmacksfrage ohne Bezug zur Spec.
 6. Entscheidung:
-   - **Alle Szenarien bestanden, keine schweren Probleme** → `factory-report accepted "<1–2 Sätze>" --pr <url> --body-file <bericht>`
-   - **Szenario nicht bestanden oder schweres Problem** → `factory-report rework "<1–2 Sätze>" --body-file <befunde>`. Die Befunde müssen ohne Rückfrage verständlich und nachstellbar sein.
-   - **Letzte Runde** (steht in der ersten Nachricht): keine Rückgabe mehr. Bestanden → `accepted`. Nicht bestanden → `factory-report unresolved "<1–2 Sätze>" --pr <url> --body-file <bericht>`. Dann entscheidet der Mensch. **Nie `accepted` melden, wenn ein Szenario nicht bestanden ist.**
+   - **Alle Szenarien bestanden (✅ oder ⚠️), keine schweren Probleme, keine Befunde** → `factory-report accepted "<1–2 Sätze>" --pr <url> --body-file <bericht>`
+   - **Szenario nicht bestanden, schweres Problem oder Befund (siehe 5.)** → `factory-report rework "<1–2 Sätze>" --body-file <befunde>`. Die Befunde müssen ohne Rückfrage verständlich und nachstellbar sein.
+   - **Letzte Runde** (steht in der ersten Nachricht): keine Rückgabe mehr. Bestanden → `accepted`. Nicht bestanden oder Befund → `factory-report unresolved "<1–2 Sätze>" --pr <url> --body-file <bericht>`. Dann entscheidet der Mensch. **Nie `accepted` melden, wenn ein Szenario nicht bestanden ist.**
 7. Beenden.
 
 ## Wiederaufnahme
