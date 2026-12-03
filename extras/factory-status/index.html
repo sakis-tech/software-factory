@@ -9,12 +9,12 @@
 <style>
 :root {
   --bg: #f4f5f7; --card: #ffffff; --text: #16191d; --muted: #646b75; --line: #e3e6ea;
-  --ok: #1f9d55; --warn: #c98a04; --bad: #d23c3c; --wait: #2f6fd6; --idle: #7a828c;
+  --ok: #1f9d55; --warn: #c98a04; --bad: #d23c3c; --wait: #2f6fd6; --idle: #7a828c; --merge: #8a4fd0;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #111418; --card: #1a1e24; --text: #e8eaed; --muted: #9aa2ad; --line: #2a3038;
-    --ok: #3cc47a; --warn: #e5a823; --bad: #f06565; --wait: #5d93f0; --idle: #8b939d;
+    --ok: #3cc47a; --warn: #e5a823; --bad: #f06565; --wait: #5d93f0; --idle: #8b939d; --merge: #b18af0;
   }
 }
 * { box-sizing: border-box; }
@@ -30,7 +30,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--c) 60%, transparent); } 70% { box-shadow: 0 0 0 12px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 .hero h1 { margin: 0; font-size: 24px; line-height: 1.2; }
 .hero p { margin: 4px 0 0; color: var(--muted); }
-.ok { --c: var(--ok); } .warn { --c: var(--warn); } .bad { --c: var(--bad); } .wait { --c: var(--wait); } .idle { --c: var(--idle); }
+.ok { --c: var(--ok); } .warn { --c: var(--warn); } .bad { --c: var(--bad); } .wait { --c: var(--wait); } .idle { --c: var(--idle); } .merge { --c: var(--merge); }
 .meta { font-size: 12px; color: var(--muted); text-align: center; }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
 .kv dt { color: var(--muted); } .kv dd { margin: 0; overflow-wrap: anywhere; }
@@ -40,6 +40,14 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
 .pill { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: color-mix(in srgb, var(--c) 15%, transparent); color: var(--c); font-weight: 600; white-space: nowrap; }
 .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 10px; }
 .bar > div { height: 100%; background: var(--c, var(--ok)); }
+.sbar { display: flex; height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; margin-top: 10px; }
+.sbar > div { height: 100%; background: var(--c); }
+.legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px 14px; margin-top: 12px; font-size: 14px; }
+.legend span { display: flex; gap: 6px; align-items: baseline; }
+.legend i { font-style: normal; color: var(--c); font-weight: 700; width: 1.2em; text-align: center; }
+.legend b { min-width: 1.2em; text-align: right; }
+.legend .zero { color: var(--muted); }
+.steps { font-size: 13px; color: var(--muted); margin: 12px 0 0; line-height: 1.5; }
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; text-align: center; }
 .stats b { display: block; font-size: 20px; }
 .stats span { font-size: 12px; color: var(--muted); }
@@ -161,17 +169,28 @@ function render(d) {
       `Stand ${ago(L.at, now)} (aus dem letzten Factory-Lauf). Ab 90 % beim 5-Stunden-Limit startet die Factory keinen neuen Schritt mehr.`;
   }
 
-  const TK = { done: ["ok", "✓", "fertig"], working: ["wait", "●", "in Arbeit"], open: ["idle", "○", "offen"] };
+  // Jede Aufgabe: wird gebaut → gebaut, wartet → wird zusammengeführt → fertig
+  const TK = {
+    done: ["ok", "✓", "fertig"],
+    merging: ["merge", "⇄", "wird zusammengeführt"],
+    built: ["warn", "◐", "gebaut, wartet"],
+    working: ["wait", "●", "wird gebaut"],
+    open: ["idle", "○", "noch nicht angefangen"],
+  };
+  const ORDER = ["done", "merging", "built", "working", "open"];
   $("tickets").innerHTML = (d.tickets || []).map((t) => {
     const f = d.issues.find((i) => i.number === t.issue) || {};
-    return `<section class="card"><h2>Tickets · #${t.issue} ${esc(f.title || "")}</h2>
-      <div class="sum"><span><b>${t.done} von ${t.total}</b> fertig${t.working ? ` · ${t.working} in Arbeit` : ""}</span></div>
-      <div class="bar ok"><div style="width:${t.total ? (t.done / t.total) * 100 : 0}%"></div></div>
-      <div style="margin-top:10px">${t.items.map((i) => `
+    const cnt = {}; ORDER.forEach((k) => (cnt[k] = t.items.filter((i) => i.state === k).length));
+    const built = cnt.done + cnt.merging + cnt.built;
+    return `<section class="card"><h2>Aufgaben · #${t.issue} ${esc(f.title || "")}</h2>
+      <div class="sum"><span><b>${cnt.done} von ${t.total}</b> fertig</span><span class="meta">${built} von ${t.total} gebaut</span></div>
+      <div class="sbar">${ORDER.filter((k) => k !== "open").map((k) => `<div class="${TK[k][0]}" style="width:${t.total ? (cnt[k] / t.total) * 100 : 0}%"></div>`).join("")}</div>
+      <div class="legend">${ORDER.map((k) => `<span class="${TK[k][0]}${cnt[k] ? "" : " zero"}"><i>${TK[k][1]}</i><b>${cnt[k]}</b> ${TK[k][2]}</span>`).join("")}</div>
+      <div style="margin-top:12px">${t.items.map((i) => `
         <div class="tk ${TK[i.state][0]} ${i.state}"><span class="ic">${TK[i.state][1]}</span>
         <span><a href="${esc(i.url)}" target="_blank" rel="noopener">#${i.number}</a> ${esc(i.title)}</span>
         <span class="r">${TK[i.state][2]}${i.at && i.state === "done" ? " " + clock(i.at) : ""}</span></div>`).join("")}</div>
-      <p class="note">„Fertig“ heißt: Der Code ist im Branch des Features. Abgenommen und gemergt wird erst am Ende das ganze Feature. Die Zuordnung liest die Seite aus den Commits der Factory ab.</p>
+      <p class="steps">So läuft jede Aufgabe: <b>● wird gebaut</b> (ein Helfer schreibt den Code, mehrere gleichzeitig) → <b>◐ gebaut, wartet</b> → <b>⇄ wird zusammengeführt</b> (in das Feature eingefügt und geprüft, immer nur eine nach der anderen) → <b>✓ fertig</b>. Wenn alle Aufgaben fertig sind, prüft die Factory das ganze Feature und öffnet den Pull Request.</p>
     </section>`;
   }).join("");
 

@@ -180,7 +180,7 @@ Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochen
 
 Unter `extras/` liegen zwei Helfer, die nur lesen bzw. Chats starten. Den Runner selbst ändern sie nicht.
 
-**Statusseite** (`extras/factory-status/`): Zeigt am Handy oder Rechner, ob die Factory arbeitet, hängt oder auf dich wartet, mit den Tickets je Feature (fertig / in Arbeit / offen). Ein Python-Server ohne Abhängigkeiten auf `127.0.0.1:4100`. Er liest `systemctl`, `journalctl`, `docker` und `gh`.
+**Statusseite** (`extras/factory-status/`): Zeigt am Handy oder Rechner, ob die Factory arbeitet, hängt oder auf dich wartet, mit den Aufgaben (Tickets) je Feature in fünf Stufen: noch nicht angefangen, wird gebaut, gebaut und wartet, wird zusammengeführt, fertig. „Gebaut“ und „wird zusammengeführt“ liest sie aus den Ticket-Branches im Arbeits-Repo des Laufs und aus den laufenden Teil-Agenten im Job-Protokoll, „fertig“ aus den Commits auf GitHub. Ein Python-Server ohne Abhängigkeiten auf `127.0.0.1:4100`. Er liest `systemctl`, `journalctl`, `docker` und `gh`.
 
 ```bash
 cp extras/factory-status/factory-status.service /etc/systemd/system/

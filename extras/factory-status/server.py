@@ -177,6 +177,8 @@ MERGE_REF = re.compile(r"^\s*merge\s+ticket\s*#?(\d+)", re.I)
 # Agent übernimmt ein Ticket per Befehl, z. B. „git merge --ff-only ticket/107“
 MERGE_CMD = re.compile(r"\bgit\s+merge\b[^\n;&|]*?\bticket/(\d+)", re.I)
 MERGED_DIR = Path("/var/lib/factory-status/merged")
+# Ticket-Nummern in der Beschreibung eines Teil-Agenten: „Ticket #150“, „Merger: ticket/152“, „Merger: #147 prüfen“
+AGENT_REF = re.compile(r"(?:ticket\s*[#/]?\s*|#)(\d+)", re.I)
 STARTED_DIR = Path("/var/lib/factory-status/started")
 # Merge-Commit eines Ticket-Branches, z. B. „Merge branch 'ticket/113' into factory/106“
 MERGE_COMMIT = re.compile(r"^merge branch '?ticket/(\d+)'? into '?factory/", re.I)
@@ -247,11 +249,11 @@ def branch_commits(repo, n):
 def started_tickets(jsonl):
     """Tickets, für die der Agent eine Teilaufgabe gestartet hat (liest nur neu dazugekommene Zeilen)."""
     key = str(jsonl)
-    st = _started_cache.setdefault(key, {"offset": 0, "started": {}})
+    st = _started_cache.setdefault(key, {"offset": 0, "started": {}, "agents": {}, "finished": set()})
     try:
         size = os.path.getsize(jsonl)
         if size < st["offset"]:
-            st.update(offset=0, started={})
+            st.update(offset=0, started={}, agents={}, finished=set())
         with open(jsonl, "rb") as f:
             f.seek(st["offset"])
             data = f.read()
@@ -260,11 +262,21 @@ def started_tickets(jsonl):
             return st["started"]
         st["offset"] += end + 1
         for line in data[:end].decode("utf-8", "replace").splitlines():
-            if '"tool_use"' not in line:
+            if '"tool_use"' not in line and '"task_notification"' not in line:
                 continue
             try:
                 d = json.loads(line)
             except Exception:
+                continue
+            # Ende eines Teil-Agenten: Meldung im Hintergrund oder Rückgabe im Vordergrund
+            if d.get("type") == "system" and d.get("subtype") == "task_notification" and not d.get("owned_by_subagent"):
+                if d.get("status") in ("completed", "failed", "stopped", "killed") and d.get("tool_use_id"):
+                    st["finished"].add(d["tool_use_id"])
+                continue
+            if d.get("type") == "user" and not d.get("parent_tool_use_id"):
+                for c in (d.get("message", {}).get("content") or []) if isinstance(d.get("message", {}).get("content"), list) else []:
+                    if c.get("type") == "tool_result" and c.get("tool_use_id") in st["agents"] and "Subagent hand-back" in str(c.get("content", ""))[:200]:
+                        st["finished"].add(c["tool_use_id"])
                 continue
             if d.get("type") != "assistant" or d.get("parent_tool_use_id"):
                 continue
@@ -278,12 +290,54 @@ def started_tickets(jsonl):
                     if nums:
                         merged_add(Path(key).parent.name, nums)
                 if c.get("type") == "tool_use" and c.get("name") in ("Agent", "Task"):
-                    m = TICKET_REF.search((c.get("input") or {}).get("description", ""))
+                    desc = (c.get("input") or {}).get("description", "") or ""
+                    nums = {int(x) for x in AGENT_REF.findall(desc)}
+                    if nums and c.get("id"):
+                        st["agents"][c["id"]] = {"merge": bool(re.search(r"merg", desc, re.I)), "nums": nums}
+                    m = TICKET_REF.search(desc)
                     if m:
                         st["started"].setdefault(int(m.group(1)), iso_to_ts(d.get("timestamp", "")) or now())
     except Exception:
         pass
     return st["started"]
+
+
+def running_agents(jsonl):
+    """Teil-Agenten des laufenden Laufs, die noch nicht zurück sind: ({Tickets im Bau}, {Tickets beim Zusammenführen})."""
+    started_tickets(jsonl)
+    st = _started_cache.get(str(jsonl)) or {}
+    build, merge = set(), set()
+    for tid, a in (st.get("agents") or {}).items():
+        if tid not in st.get("finished", set()):
+            (merge if a["merge"] else build).update(a["nums"])
+    return build, merge
+
+
+_local_cache = {}   # issue -> {"at", "states"}
+
+
+def local_ticket_branches(key, n):
+    """Ticket-Branches im Arbeits-Repo des Laufs, deren Arbeit noch nicht auf GitHub im Feature-Branch ist.
+    Ergebnis {Ticket: "merged"} (lokal schon zusammengeführt, noch nicht hochgeladen) oder {Ticket: "built"}."""
+    c = _local_cache.get(n)
+    if c and now() - c["at"] < 20:
+        return c["states"]
+    repo_dir = DATA / "jobs" / key / "repo"
+    states = {}
+    if (repo_dir / ".git").exists():
+        g = ["git", "-c", "safe.directory=*", "-C", str(repo_dir)]
+        base = f"origin/factory/{n}" if run(g + ["rev-parse", "--verify", "--quiet", f"origin/factory/{n}"]).strip() else "origin/HEAD"
+        for b in run(g + ["for-each-ref", "--format=%(refname:short)", "refs/heads/ticket/"]).split():
+            m = re.match(r"ticket/(\d+)$", b)
+            if not m:
+                continue
+            ahead = run(g + ["rev-list", "--count", f"{base}..{b}"]).strip()
+            if not ahead.isdigit() or int(ahead) == 0:
+                continue
+            merged = subprocess.run(g + ["merge-base", "--is-ancestor", b, f"factory/{n}"], capture_output=True).returncode == 0
+            states[int(m.group(1))] = "merged" if merged else "built"
+    _local_cache[n] = {"at": now(), "states": states}
+    return states
 
 
 def tickets(repo, issue):
@@ -325,20 +379,31 @@ def tickets(repo, issue):
         # nur zuordnen, wenn das Ticket auch gestartet wurde (falls wir das wissen)
         if best and score >= 0.75 and (not started or best in started):
             done_at.setdefault(best, c["ts"])
+    jsonl = DATA / "jobs" / key / "claude.jsonl"
+    live = stage == "working"
+    build_now, merge_now = running_agents(jsonl) if (live and not all_done) else (set(), set())
+    local = {} if all_done else local_ticket_branches(key, n)
     items = []
     for t in sorted(subs, key=lambda x: x["number"]):
         num = t["number"]
         if all_done or t["closed"] or num in done_at or num in merged:
             state = "done"
-        elif num in started:
+        elif live and (num in merge_now or local.get(num) == "merged"):
+            state = "merging"
+        elif live and num in build_now:
             state = "working"
+        elif num in local:
+            state = "built"
         else:
             state = "open"
         title = re.sub(r"^\s*PROJ-\d+(\s*·\s*\d+)?\s*:\s*", "", t["title"])
         items.append({"number": num, "title": title, "state": state, "url": t["url"],
                       "at": done_at.get(num) if state == "done" else started.get(num) if state == "working" else None})
     return {"issue": n, "total": len(items), "done": sum(i["state"] == "done" for i in items),
-            "working": sum(i["state"] == "working" for i in items), "items": items}
+            "working": sum(i["state"] == "working" for i in items),
+            "built": sum(i["state"] == "built" for i in items),
+            "merging": sum(i["state"] == "merging" for i in items),
+            "open": sum(i["state"] == "open" for i in items), "items": items}
 
 
 
