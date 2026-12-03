@@ -101,7 +101,7 @@ Das Speicherlimit eines laufenden Containers lässt sich ohne Neustart anheben: 
 
 Teil-Agenten starten ihre Browser-Tests gern gleichzeitig. Jeder Lauf bringt einen eigenen Dev-Server und mehrere Browser mit, zusammen reicht der Speicher des Containers dann nicht. Deshalb läuft im Job-Container immer nur eine feste Zahl an Testläufen gleichzeitig. Jeder weitere wartet und meldet „Warte auf freien Platz für Browser-Tests …“.
 
-Die Warteschlange deckt nur Browser-Tests ab. App-Bau (`npm run build`) und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/implement-spec` höchstens 2 Teil-Agenten gleichzeitig. Sie prüfen nur, was ihr Ticket berührt, und den Bau und die volle Suite übernimmt der Merger. Belegt bei PROJ-10 (2026-12-03): 4 Teil-Agenten parallel, 18 Prozesse wegen Speichermangel beendet.
+Die Warteschlange deckt nur Browser-Tests ab. App-Bau (`npm run build`) und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/implement-spec` höchstens 2 Teil-Agenten gleichzeitig. Sie prüfen nur, was ihr Ticket berührt. Der Merger prüft nach jedem Merge Lint, Typecheck und die betroffenen Tests (`vitest related`). Bau und volle Suite laufen einmal im Abschluss-Schritt über `factory-verify` (bei PROJ-28 kostete die volle Suite je Merge 8–9 Minuten, zusammen über eine Stunde). Teil-Agenten schreiben Dateien mit Write/Edit und bleiben in ihrem Worktree. Sonst lehnt der Worktree-Schutz von Claude Code den Befehl ab (PROJ-28: 42 abgelehnte Befehle). Belegt bei PROJ-10 (2026-12-03): 4 Teil-Agenten parallel, 18 Prozesse wegen Speichermangel beendet.
 
 Die Zahlen stehen in `/etc/software-factory/config.json` und gelten ab dem nächsten gestarteten Lauf:
 
