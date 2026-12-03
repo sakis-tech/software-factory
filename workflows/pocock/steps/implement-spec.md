@@ -19,6 +19,11 @@ Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Ticke
 - Den Entwurfs-PR **noch nicht** als bereit markieren. Das macht der Abschluss-Schritt nach den Pflicht-Checks.
 - Schließe Tickets nicht von Hand. Sie schließen sich beim Merge des PRs.
 - Nie im Chat fragen. Bei echter Unklarheit `factory-report question "…" --question "…"` und beenden. Technisch festgefahren: `factory-report failed "…"`.
+- **Abgleich mit den Akzeptanzkriterien, bevor du `done` meldest.** Wenn alle Tickets gemergt sind, gib einem frischen Teil-Agenten diesen Auftrag (Regel 10 gilt auch für ihn): Die Spec (`gh issue view $ISSUE`) und jedes Ticket (`gh issue view <ticket>`) lesen und jedes Akzeptanzkriterium bzw. jede User Story einzeln einem Test auf `factory/$ISSUE` zuordnen, der genau diesen Satz prüft. Genau hinsehen bei:
+  - **Abfolgen über die Zeit:** erst A, später B, dann Rückgängig oder Wiederholung („spätere eigene Wahl gilt“, „Rückgängig eines Rückgängig“). Der Test spielt die ganze Abfolge durch und prüft auch, was angezeigt wird (z. B. die Beschriftung im Verlauf).
+  - **Regeln, die überall gelten** (Sichtbarkeit, Rechte, „nie öffentlich“): jeder Ausgabeweg einzeln, also Liste, Detail, Seitentitel, Link-Vorschau und auch ältere gespeicherte Daten.
+  - **Ablehnungsfälle:** Was eine Regel verbietet, wird abgelehnt und hinterlässt nichts (keine leeren Einträge).
+  Fehlt ein Test oder ist er rot, schreibt der Teil-Agent den Test und korrigiert den Code auf dem Branch `ak-abgleich/$ISSUE` (Commits enden mit `(#$ISSUE)`); ein Merger übernimmt ihn wie ein Ticket. Schreibe in deine Schlussantwort eine Zeile „AK-Abgleich: <Anzahl> Kriterien, <Anzahl> Tests ergänzt, <Anzahl> Fehler behoben“.
 
 **Ende dieses Schritts (Pflicht, genau in dieser Reihenfolge):**
 
