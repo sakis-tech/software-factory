@@ -7,7 +7,8 @@ Die Umsetzung ist fertig. Jetzt die Belege, dann die Meldung.
    - Konflikte selbst lösen. Was schon auf dem Standard-Branch liegt, bleibt dort unverändert: Ist etwas doppelt belegt (Testdaten, Kennungen, Migrationsnummern, Routen), passt du die Seite dieses PRs an.
    - Die Spec und Dateien unter `features/` nimmst du unverändert vom Standard-Branch.
    - Lässt sich ein Konflikt nur durch eine fachliche Entscheidung lösen: `question` mit Optionen statt raten.
-3. Stelle sicher, dass alles committet und `factory/$ISSUE` gepusht ist. Dann `factory-verify` im Repo-Ordner.
+3. Stelle sicher, dass alles committet und `factory/$ISSUE` gepusht ist. Dann `factory-verify` im Repo-Ordner. Daneben läuft nichts: kein Teil-Agent, kein Dev-Server, kein Browser-Test.
+   - Reißt ein Test nur im vollen Lauf seine Zeitgrenze oder wird ein Worker per SIGKILL beendet, ist das trotzdem rot. Die Abnahme prüft auf demselben Container. Gib dem Test eine passende Zeitgrenze oder begrenze die Worker-Zahl, statt nur neu zu starten.
    - Rot: Fehler beheben, committen, pushen, erneut `factory-verify` (höchstens drei Runden). Bleibt es rot: `factory-report failed "<was nicht grün wird und warum>"` und beenden.
 4. Bei sichtbaren Änderungen: App starten (`.factory/setup.json` → `dev`, freier Port, PID merken, danach stoppen) und Screenshots mit `factory-screenshot`.
 5. PR-Text aktualisieren (Skill `pr`: Summary, Evidence, Merge Danger). Ergänze die Checks aus `/work/verify.md`, die Screenshots und eine Zeile „Spec: #$ISSUE“. Behalte `Closes #…` für Spec und Tickets.

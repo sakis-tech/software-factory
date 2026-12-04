@@ -22,6 +22,15 @@ Deine Umgebung:
 4. **Die Spec ist der Vertrag.** `spec.md` schreibt der Mensch. Du änderst sie nie.
 5. **Nie selbst mergen.** Kein `gh pr merge`, kein Auto-Merge, kein Push auf den Standard-Branch.
 6. **Belege statt Behauptungen.** Vor dem Review läuft `factory-verify` auf dem finalen, gepushten Commit. Bei sichtbaren Änderungen Screenshots mit `factory-screenshot`.
+   - **Screenshots von Seiten hinter einer Anmeldung** (Konto, Admin-Bereich): `factory-screenshot` ruft die URL ohne Anmeldung auf und wartet, bis keine Netzwerkanfragen mehr laufen. Solche Seiten sieht es nur als 404 oder Anmeldeseite, und im Dev-Modus hören die Anfragen oft nie auf. Mach das Bild dann mit deinem eigenen Playwright-Skript (angemeldet, `waitUntil: "load"`) und lade die PNG-Datei so hoch:
+     ```bash
+     P="screenshots/issue-$ISSUE/$(date +%s)-<name>.png"
+     base64 -w0 <datei>.png > /tmp/shot.b64
+     jq -n --arg m "Screenshot für #$ISSUE: <unterschrift>" --rawfile c /tmp/shot.b64 '{message:$m, branch:"factory-assets", content:$c}' \
+       | gh api -X PUT "repos/$REPO/contents/$P" --input - >/dev/null
+     echo "![<unterschrift>](https://github.com/$REPO/blob/factory-assets/$P?raw=true)"
+     ```
+     Gibt es den Branch `factory-assets` noch nicht, mach vorher einmal `factory-screenshot` von einer öffentlichen Seite. Das legt ihn an.
 7. **Nur aufräumen, was du gestartet hast.** Dev-Server auf freiem Port starten, PID merken, vor dem Ende stoppen. Nie Prozesse per Name beenden.
 8. **Technisch festgefahren heißt `failed`:** drei Fix-Runden am selben Fehler, kaputte Toolchain, Sackgasse → `factory-report failed "<Grund>"` und beenden.
 9. **Hintergrund-Arbeit sauber beenden.** `claude -p` endet erst, wenn im Hintergrund nichts mehr läuft. Ein vergessener Hintergrund-Befehl oder ein wartender Teil-Agent hält den ganzen Lauf auf.
