@@ -10,7 +10,7 @@ Mit diesem Umbau arbeitet deine Factory nach dem Entwicklungsworkflow von **Matt
 - **Auf dem Server, ohne dich:**
   1. **Prüfung:** Ist die Spec vollständig, prüfbar und passt sie zum Stack? Bei Unklarheiten fragt die Factory im Issue nach.
   2. **`/to-tickets`:** zerlegt die Spec in Tickets (Sub-Issues mit Abhängigkeiten). Die Zerlegung entscheidet der Agent selbst und schreibt sie zur Info ins Issue.
-  3. **`/implement-spec`:** setzt die Tickets mit Sub-Agents um, testgetrieben, mit `/code-review` am Ende, und öffnet einen Pull Request im Format von Matts Skill `pr`.
+  3. **`/implement-spec`:** setzt die Tickets mit Sub-Agents um, testgetrieben, mit `/code-review` am Ende, und öffnet einen Pull Request im Format von Matts Skill `pr`. `/code-review` ist Pflicht vor der Fertig-Meldung, auch wenn ein neuer Versuch alle Tickets schon fertig vorfindet. Die Schlussantwort nennt „Code-Review: <Befunde>, <behoben>“.
   4. **Abschluss:** Pflicht-Checks auf dem gepushten Stand, dann die **unabhängige Abnahme** durch einen zweiten Agent.
 - **Am Ende wieder du:** Pull Request prüfen, mergen, danach `/retro` (oder der Verbesserungs-Lauf der Factory).
 

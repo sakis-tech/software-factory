@@ -25,13 +25,15 @@ Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Ticke
   - **Regeln, die überall gelten** (Sichtbarkeit, Rechte, „nie öffentlich“): jeder Ausgabeweg einzeln, also Liste, Detail, Seitentitel, Link-Vorschau und auch ältere gespeicherte Daten.
   - **Ablehnungsfälle:** Was eine Regel verbietet, wird abgelehnt und hinterlässt nichts (keine leeren Einträge).
   Fehlt ein Test oder ist er rot, schreibt der Teil-Agent den Test und korrigiert den Code auf dem Branch `ak-abgleich/$ISSUE` (Commits enden mit `(#$ISSUE)`); ein Merger übernimmt ihn wie ein Ticket. Schreibe in deine Schlussantwort eine Zeile „AK-Abgleich: <Anzahl> Kriterien, <Anzahl> Tests ergänzt, <Anzahl> Fehler behoben“.
+- **Code-Review nach dem AK-Abgleich (Schritt 7 des Skills, Pflicht, auch nach einem Abbruch):** Ist der AK-Abgleich gemergt, rufe den Skill `code-review` über `factory/$ISSUE` seit `origin/$FACTORY_DEFAULT_BRANCH` auf, mit Spec #$ISSUE. Er prüft gegen `CODING_STANDARDS.md` und die Spec. Alle Befunde gibst du einem frischen Teil-Agenten (Regel 10 gilt auch für ihn) auf dem Branch `review/$ISSUE` (Commits enden mit `(#$ISSUE)`); ein Merger übernimmt ihn wie ein Ticket. Danach startest du keinen zweiten breiten Review, sondern prüfst nur die behobenen Befunde. Schreibe in deine Schlussantwort eine Zeile „Code-Review: <Anzahl> Befunde, <Anzahl> behoben“. Bei PROJ-11 (sakis-tech#145) ließ der wieder aufgenommene Lauf den Review aus („habe ich ausgelassen“). Eine Abweichung von der Spec (US-54) fiel erst in der Abnahme auf und kostete eine Nacharbeit-Runde.
 
 **Ende dieses Schritts (Pflicht, genau in dieser Reihenfolge):**
 
-1. **Alle Teil-Agenten sind zurück.** Jeder Subagent, den du gestartet hast, hat sein Ergebnis geliefert, und es ist verarbeitet. Arbeitet oder wartet noch einer, ist der Schritt nicht fertig: Warte auf ihn oder stoppe ihn bewusst.
-2. **Keine eigenen Hintergrund-Befehle mehr.** Beende alles, was du im Hintergrund gestartet hast (Dev-Server, Warteschleifen, Monitore), und starte nichts Neues.
-3. **Alles ist im Branch `factory/$ISSUE`, committet und gepusht.** Jeder Ticket-Branch ist gemergt, jeder Worktree der Teil-Agenten ist entfernt, `git status` zeigt nichts mehr. Das Werkzeug prüft genau das und lehnt die Meldung sonst ab.
-4. **Erst dann melden:** `factory-report done "<ein Satz, was fertig ist>"`. Lehnt das Werkzeug ab, behebe den genannten Grund und melde erneut.
-5. Danach nichts mehr starten. Schreibe nur noch deine Schlussantwort.
+1. **AK-Abgleich und Code-Review sind gelaufen** und ihre Branches gemergt. Beide Zeilen stehen in deiner Schlussantwort. Das gilt auch, wenn die Bestandsaufnahme alle Tickets als fertig zeigt.
+2. **Alle Teil-Agenten sind zurück.** Jeder Subagent, den du gestartet hast, hat sein Ergebnis geliefert, und es ist verarbeitet. Arbeitet oder wartet noch einer, ist der Schritt nicht fertig: Warte auf ihn oder stoppe ihn bewusst.
+3. **Keine eigenen Hintergrund-Befehle mehr.** Beende alles, was du im Hintergrund gestartet hast (Dev-Server, Warteschleifen, Monitore), und starte nichts Neues.
+4. **Alles ist im Branch `factory/$ISSUE`, committet und gepusht.** Jeder Ticket-Branch ist gemergt, jeder Worktree der Teil-Agenten ist entfernt, `git status` zeigt nichts mehr. Das Werkzeug prüft genau das und lehnt die Meldung sonst ab.
+5. **Erst dann melden:** `factory-report done "<ein Satz, was fertig ist>"`. Lehnt das Werkzeug ab, behebe den genannten Grund und melde erneut.
+6. Danach nichts mehr starten. Schreibe nur noch deine Schlussantwort.
 
 Die Factory beendet den Schritt kurz nach dieser Meldung, auch wenn im Hintergrund noch etwas läuft. Was dann noch läuft, wird abgebrochen und geht verloren. Melde `done` deshalb nie vorab, nie „zur Sicherheit“ und nie, solange du noch auf etwas wartest. Bist du nicht fertig geworden, melde nicht `done`, sondern `question` (Unklarheit) oder `failed` (technisch festgefahren).
