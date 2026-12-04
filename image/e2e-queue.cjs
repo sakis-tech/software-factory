@@ -7,6 +7,7 @@
 //   1. Sie wartet auf einen freien Platz. Höchstens FACTORY_E2E_MAX_RUNS Läufe gleichzeitig.
 //   2. Sie begrenzt die Browser pro Lauf auf FACTORY_E2E_WORKERS.
 //   3. Sie beendet einen Lauf nach FACTORY_E2E_MAX_MINUTES, damit ein hängender Lauf den Platz nicht blockiert.
+//   4. Sie wartet, bis FACTORY_E2E_MIN_FREE_MB Speicher frei sind (höchstens FACTORY_E2E_MEM_WAIT_MINUTES).
 // Der Platz hängt an einer Dateisperre (flock) dieses Prozesses. Endet der Prozess, egal wie,
 // gibt das Betriebssystem den Platz sofort frei.
 // Die Zahlen kommen aus der Factory-Konfiguration ("e2e": {"maxRuns": 1, "workers": 2, "maxMinutes": 30}).
@@ -71,7 +72,38 @@
     }
     fds.forEach((fd, i) => { if (i !== got) fs.closeSync(fd); });
     process.env.FACTORY_E2E_SLOT = String(got + 1);
-    say(`Browser-Tests: Platz ${got + 1} von ${maxRuns}, ${workers} Browser gleichzeitig.`);
+
+    // Speicher (Plan 1.5): Ein Platz allein reicht nicht, wenn daneben z. B. Vitest-Läufe der Teil-Agenten den
+    // Container füllen. Erst starten, wenn FACTORY_E2E_MIN_FREE_MB frei sind (gemessen an der cgroup, nicht `free`).
+    // Höchstens FACTORY_E2E_MEM_WAIT_MINUTES warten, dann trotzdem starten, damit nichts endlos steht.
+    const minFree = num(process.env.FACTORY_E2E_MIN_FREE_MB, 3500);
+    const memWait = num(process.env.FACTORY_E2E_MEM_WAIT_MINUTES, 15);
+    const freeMB = () => {
+      try {
+        const raw = fs.readFileSync("/sys/fs/cgroup/memory.max", "utf8").trim();
+        const max = raw === "max" ? require("node:os").totalmem() : Number(raw);
+        const stat = fs.readFileSync("/sys/fs/cgroup/memory.stat", "utf8");
+        const field = (k) => Number((stat.match(new RegExp(`^${k} (\\d+)$`, "m")) || [])[1] || 0);
+        return Math.round((max - field("anon") - field("shmem")) / 1048576);
+      } catch { return null; }
+    };
+    const memStart = Date.now();
+    let free = freeMB();
+    if (free !== null && free < minFree) {
+      say(`Warte auf freien Speicher für Browser-Tests: ${free} MB frei, ${minFree} MB nötig. Das ist kein Fehler: Daneben laufen gerade andere Prüfungen. Nicht abbrechen, es geht von selbst weiter. Wer den Speicher belegt, zeigt \`factory-mem\`.`);
+      let lastNote = Date.now();
+      while (free !== null && free < minFree && Date.now() - memStart < memWait * 60_000) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+        free = freeMB();
+        if (Date.now() - lastNote >= 30_000) {
+          say(`Warte weiter auf freien Speicher (${free} MB frei, ${minFree} MB nötig, seit ${Math.round((Date.now() - memStart) / 1000)} s) …`);
+          lastNote = Date.now();
+        }
+      }
+      if (free !== null && free < minFree) say(`Nach ${memWait} Minuten immer noch nur ${free} MB frei. Browser-Tests starten trotzdem; bei Abbrüchen wegen Speichermangel erst liegengebliebene Prozesse beenden (\`factory-mem\`, \`factory-cleanup <worktree>\`).`);
+      else say(`Speicher frei nach ${Math.round((Date.now() - memStart) / 1000)} s (${free} MB), Browser-Tests starten jetzt.`);
+    }
+    say(`Browser-Tests: Platz ${got + 1} von ${maxRuns}, ${workers} Browser gleichzeitig${free !== null ? `, ${free} MB Speicher frei` : ""}.`);
 
     // Zeitgrenze: Ein hängender Lauf soll den Platz nicht für alle anderen blockieren
     const maxMinutes = Number(process.env.FACTORY_E2E_MAX_MINUTES) > 0 ? Number(process.env.FACTORY_E2E_MAX_MINUTES) : 30;

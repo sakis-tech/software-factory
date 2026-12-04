@@ -24,7 +24,8 @@ export type Config = {
   /** Höchstens so viele CPU-Kerne pro Agent-Container (docker --cpus, z. B. 4 oder 2.5). Standard: keine Grenze */
   containerCpus?: number;
   /** Browser-Tests (Playwright) im Job-Container: wie viele Testläufe gleichzeitig, wie viele Browser pro Lauf und nach wie vielen Minuten ein Lauf beendet wird. Weitere Läufe warten. */
-  e2e?: { maxRuns?: number; workers?: number; maxMinutes?: number };
+  e2e?: { maxRuns?: number; workers?: number; maxMinutes?: number; minFreeMB?: number; memWaitMinutes?: number };
+  vitestWorkers?: number;
   /** Wie oft die Abnahme zurück in die Entwicklung geben darf. Danach entscheidet der Mensch. */
   maxReworks: number;
   /** GitHub-Nutzer, deren Kommentare die Factory als Antwort oder Änderungswunsch annimmt (zusätzlich zum eigenen Login) */
@@ -40,7 +41,7 @@ export type Config = {
 
 type Comment = { author: { login: string } | null; body: string; createdAt: string };
 type Issue = { number: number; title: string; body: string; url: string; labels: { name: string }[]; comments: Comment[]; parent?: { number: number } | null };
-type Container = { name: string; repo: string; issue: number; phase: Phase; mode: string; running: boolean; startedAt: string; finishedAt: string; exitCode: number };
+type Container = { name: string; id?: string; repo: string; issue: number; phase: Phase; mode: string; running: boolean; startedAt: string; finishedAt: string; exitCode: number; oomKilled?: boolean };
 type Phase = "check" | "build" | "accept";
 type Mode = "new" | "answer" | "change-request" | "retry" | "rework";
 
@@ -299,11 +300,55 @@ const containerName = (repo: string, n: number) => `sf-${repo.replace(/[^a-zA-Z0
 const jobDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "jobs", `${repo.replace("/", "__")}__${n}`);
 const scenarioDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "scenarios", `${repo.replace("/", "__")}__${n}`);
 /** Grenzen für Browser-Tests, gelesen von /factory/e2e-queue.cjs im Container */
-export const e2eEnv = (cfg: Config) => ["-e", `FACTORY_E2E_MAX_RUNS=${cfg.e2e?.maxRuns ?? 1}`, "-e", `FACTORY_E2E_WORKERS=${cfg.e2e?.workers ?? 2}`, "-e", `FACTORY_E2E_MAX_MINUTES=${cfg.e2e?.maxMinutes ?? 30}`];
+export const e2eEnv = (cfg: Config) => [
+  "-e", `FACTORY_E2E_MAX_RUNS=${cfg.e2e?.maxRuns ?? 1}`, "-e", `FACTORY_E2E_WORKERS=${cfg.e2e?.workers ?? 2}`, "-e", `FACTORY_E2E_MAX_MINUTES=${cfg.e2e?.maxMinutes ?? 30}`,
+  "-e", `FACTORY_E2E_MIN_FREE_MB=${cfg.e2e?.minFreeMB ?? 3500}`, "-e", `FACTORY_E2E_MEM_WAIT_MINUTES=${cfg.e2e?.memWaitMinutes ?? 15}`,
+  // Plan 1.4: fester Wert für die Vitest-Worker; ohne Angabe richtet sich das Projekt selbst nach Speicher und Nachbarläufen.
+  ...(cfg.vitestWorkers && cfg.vitestWorkers > 0 ? ["-e", `FACTORY_VITEST_WORKERS=${cfg.vitestWorkers}`] : []),
+];
 export const agentLimits = (cfg: Config) => [
   "--memory", cfg.containerMemory, "--memory-swap", cfg.containerMemory, "--pids-limit", "4096", "--shm-size", "1g",
   ...(cfg.containerCpus && cfg.containerCpus > 0 ? ["--cpus", String(cfg.containerCpus)] : []),
 ];
+
+// ---------- Speicher je Lauf (Plan 1.1) ----------
+// Nach dem Ende eines Containers ist seine cgroup weg. Deshalb liest jeder Durchlauf von tick() den Spitzenwert
+// (memory.peak, vom Kernel gehalten) und die Zahl der Speichermangel-Abbrüche (oom_kill) des laufenden Containers
+// und legt sie außerhalb des Job-Ordners ab (dort schreibt der Agent). finish() übernimmt sie in metrics.jsonl.
+// Was in der letzten Minute vor dem Ende passiert, kann fehlen; ein Abbruch des Hauptprozesses steht in oomKilled.
+
+export type MemorySample = { peakMB: number | null; oomKill: number | null };
+
+export function parseMemory(peak: string | null, events: string | null): MemorySample {
+  const bytes = peak === null ? NaN : Number(peak.trim());
+  const oom = events?.match(/^oom_kill (\d+)$/m);
+  return { peakMB: Number.isFinite(bytes) ? Math.round(bytes / 1048576) : null, oomKill: oom ? Number(oom[1]) : null };
+}
+
+const cgroupDirs = (id: string) => [`/sys/fs/cgroup/system.slice/docker-${id}.scope`, `/sys/fs/cgroup/docker/${id}`];
+const memoryFile = (cfg: Config, id: string) => join(cfg.dataDir, "memory", `${id.replace(/[^a-f0-9]/g, "")}.json`);
+
+function sampleMemory(cfg: Config, c: Container) {
+  if (!c.id) return;
+  for (const dir of cgroupDirs(c.id)) {
+    if (!existsSync(join(dir, "memory.peak"))) continue;
+    const read = (f: string) => { try { return readFileSync(join(dir, f), "utf8"); } catch { return null; } };
+    const sample = parseMemory(read("memory.peak"), read("memory.events"));
+    if (sample.peakMB === null) return;
+    mkdirSync(join(cfg.dataDir, "memory"), { recursive: true });
+    writeFileSync(memoryFile(cfg, c.id), JSON.stringify(sample));
+    return;
+  }
+}
+
+function takeMemory(cfg: Config, c: Container): MemorySample {
+  if (!c.id) return { peakMB: null, oomKill: null };
+  const file = memoryFile(cfg, c.id);
+  let sample: MemorySample = { peakMB: null, oomKill: null };
+  try { sample = JSON.parse(readFileSync(file, "utf8")); } catch {}
+  try { rmSync(file, { force: true }); } catch {}
+  return sample;
+}
 
 async function listContainers(): Promise<Container[]> {
   const names = (await docker(["ps", "-a", "--filter", "label=software-factory=1", "--format", "{{.Names}}"])).split("\n").filter(Boolean);
@@ -311,7 +356,8 @@ async function listContainers(): Promise<Container[]> {
   for (const name of names) {
     const info = JSON.parse(await docker(["inspect", name]))[0];
     result.push({
-      name, repo: info.Config.Labels["sf.repo"], issue: Number(info.Config.Labels["sf.issue"]),
+      name, id: info.Id, oomKilled: info.State.OOMKilled === true,
+      repo: info.Config.Labels["sf.repo"], issue: Number(info.Config.Labels["sf.issue"]),
       phase: (info.Config.Labels["sf.phase"] ?? "build") as Phase,
       mode: info.Config.Labels["sf.mode"] ?? "new",
       finishedAt: info.State.FinishedAt,
@@ -379,6 +425,14 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
   const dir = jobDir(cfg, repo, issue.number);
   mkdirSync(dir, { recursive: true });
   chownSync(dir, CONTAINER_UID, CONTAINER_UID);
+  // Plan 1.8: Ein grünes factory-verify aus dem Bau bleibt für die Abnahme als verify-build.json erhalten. Sie übernimmt
+  // es, wenn es auf demselben Commit lief, statt die Checks (7–11 Min.) neu zu starten. checkBuild() hat vorher
+  // geprüft, dass es zum gepushten Stand passt.
+  rmSync(join(dir, "verify-build.json"), { force: true });
+  if (phase === "accept") {
+    const built = readJobJson(join(dir, "verify.json"));
+    if (built?.ok === true && typeof built.sha === "string") writeJobFile(join(dir, "verify-build.json"), JSON.stringify(built, null, 2));
+  }
   for (const f of ["status.json", "verify.json", "verify.md"]) rmSync(join(dir, f), { force: true });
   writeJobFile(join(dir, "prompt.md"), buildPrompt(cfg, repo, issue, phase, mode, prUrl, extra));
 
@@ -738,6 +792,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   }
   // Erst jetzt festhalten: Wirft ein GitHub-Aufruf oben (z. B. GitHub nicht erreichbar), bleibt der Container
   // stehen und finish() läuft im nächsten Durchlauf erneut. Stünde das hier vorher, käme der Lauf doppelt in die Statistik.
+  const memory = takeMemory(cfg, c);
   // Kurze Zusammenfassung des Laufs dauerhaft festhalten: Grundlage für den Verbesserungs-Lauf
   try {
     const runsDir = join(cfg.dataDir, "runs");
@@ -747,6 +802,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       status: metricStatus, problem, reported: status,
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
+      memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null,
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }
   archiveRun(cfg, c.repo, c.issue, c.phase);
@@ -755,6 +811,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
     status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model,
+    memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null,
   }) + "\n");
 
   await docker(["rm", "-f", c.name]).catch(() => {});
@@ -1072,6 +1129,7 @@ async function tick(cfg: Config) {
   for (const c of containers) {
     try {
       if (!c.running) { await finish(cfg, c); continue; }
+      sampleMemory(cfg, c);
       const minutes = (Date.now() - Date.parse(c.startedAt)) / 60000;
       // Claude steht am Limit, beendet sich aber nicht → beenden; finish() erkennt das Limit und pausiert
       const jsonl = join(jobDir(cfg, c.repo, c.issue), "claude.jsonl");

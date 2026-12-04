@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Beendet liegengebliebene Prozesse eines Arbeitsordners (Plan 1.6), z. B. Dev-Server oder Testläufe eines
+# Teil-Agenten in seinem Worktree. Gewählt wird nur nach dem Arbeitsordner der Prozesse, nie nach Namen oder Mustern
+# im Befehl (das traf bei PROJ-11 die Factory selbst). Der eigene Prozess und seine Eltern bleiben immer verschont,
+# ebenso alles außerhalb des Ordners, also auch der Haupt-Agent in /work/repo.
+#
+#   factory-cleanup <ordner>      z. B. factory-cleanup /work/repo/.claude/worktrees/agent-1234
+set -uo pipefail
+dir="${1:-}"
+if [ -z "$dir" ] || [ ! -d "$dir" ]; then echo "Aufruf: factory-cleanup <vorhandener Ordner>" >&2; exit 2; fi
+dir=$(realpath "$dir")
+case "$dir" in
+  /|/work|/work/repo|/work/repo/) echo "factory-cleanup: $dir ist zu weit gefasst. Nur den Ordner eines Worktrees angeben." >&2; exit 2 ;;
+esac
+
+# Eigene Vorfahren sammeln (Shell, Claude Code, …, bis PID 1): die werden nie beendet.
+declare -A keep=([1]=1)
+pid=$$
+while [ -n "$pid" ] && [ "$pid" -gt 1 ]; do
+  keep[$pid]=1
+  pid=$(awk '{print $4}' "/proc/$pid/stat" 2>/dev/null)
+done
+
+found=()
+for p in /proc/[0-9]*; do
+  pid=${p#/proc/}
+  [ -n "${keep[$pid]:-}" ] && continue
+  # Eigene Hilfsprozesse dieses Skripts (z. B. für $(…)) auslassen.
+  [ "$(awk '{print $4}' "$p/stat" 2>/dev/null)" = "$$" ] && continue
+  cwd=$(readlink "$p/cwd" 2>/dev/null) || continue
+  case "$cwd/" in "$dir"/*) found+=("$pid") ;; esac
+done
+
+if [ ${#found[@]} -eq 0 ]; then echo "factory-cleanup: In $dir läuft nichts mehr."; exit 0; fi
+for pid in "${found[@]}"; do
+  echo "factory-cleanup: beende $pid ($(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | cut -c1-100))"
+done
+kill -TERM "${found[@]}" 2>/dev/null
+for _ in 1 2 3 4 5; do
+  sleep 1
+  alive=()
+  for pid in "${found[@]}"; do [ -d "/proc/$pid" ] && alive+=("$pid"); done
+  [ ${#alive[@]} -eq 0 ] && break
+done
+[ ${#alive[@]} -gt 0 ] && kill -KILL "${alive[@]}" 2>/dev/null
+echo "factory-cleanup: ${#found[@]} Prozess(e) in $dir beendet."

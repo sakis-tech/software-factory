@@ -8,6 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  parseMemory,
   activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
@@ -311,8 +312,14 @@ test("Netzausfall und GitHub weg: Wiederholen von finish() zählt die kurze Paus
 // ---------- Warteschlange für Browser-Tests ----------
 
 test("e2eEnv: Standard ist 1 Testlauf mit 2 Browsern, die Config kann beides ändern", () => {
-  assert.deepEqual(e2eEnv(cfg()), ["-e", "FACTORY_E2E_MAX_RUNS=1", "-e", "FACTORY_E2E_WORKERS=2", "-e", "FACTORY_E2E_MAX_MINUTES=30"]);
-  assert.deepEqual(e2eEnv(cfg({ e2e: { maxRuns: 2, workers: 3, maxMinutes: 10 } })), ["-e", "FACTORY_E2E_MAX_RUNS=2", "-e", "FACTORY_E2E_WORKERS=3", "-e", "FACTORY_E2E_MAX_MINUTES=10"]);
+  const mem = (free: number, wait: number) => ["-e", `FACTORY_E2E_MIN_FREE_MB=${free}`, "-e", `FACTORY_E2E_MEM_WAIT_MINUTES=${wait}`];
+  assert.deepEqual(e2eEnv(cfg()), ["-e", "FACTORY_E2E_MAX_RUNS=1", "-e", "FACTORY_E2E_WORKERS=2", "-e", "FACTORY_E2E_MAX_MINUTES=30", ...mem(3500, 15)]);
+  assert.deepEqual(e2eEnv(cfg({ e2e: { maxRuns: 2, workers: 3, maxMinutes: 10, minFreeMB: 2000, memWaitMinutes: 5 } })), ["-e", "FACTORY_E2E_MAX_RUNS=2", "-e", "FACTORY_E2E_WORKERS=3", "-e", "FACTORY_E2E_MAX_MINUTES=10", ...mem(2000, 5)]);
+});
+
+test("e2eEnv: Vitest-Worker nur, wenn die Config sie festlegt (Plan 1.4)", () => {
+  assert.ok(!e2eEnv(cfg()).some((a) => a.startsWith("FACTORY_VITEST_WORKERS")));
+  assert.deepEqual(e2eEnv(cfg({ vitestWorkers: 4 })).slice(-2), ["-e", "FACTORY_VITEST_WORKERS=4"]);
 });
 
 // Nachgebautes Playwright: schreibt seine Argumente in eine Datei und bleibt kurz am Leben
@@ -564,4 +571,10 @@ test("resumeMode: Auftrag bleibt nach der Limit-Pause erhalten", () => {
   assert.equal(resumeMode("build", "new"), "retry");
   assert.equal(resumeMode("build", undefined), "retry");
   assert.equal(resumeMode("accept", "new"), "new");
+});
+
+test("parseMemory liest Spitzenwert und Speichermangel-Abbrüche aus der cgroup (Plan 1.1)", () => {
+  assert.deepEqual(parseMemory("9663676416\n", "low 0\nhigh 0\nmax 12\noom 1\noom_kill 3\noom_group_kill 0\n"), { peakMB: 9216, oomKill: 3 });
+  assert.deepEqual(parseMemory(null, null), { peakMB: null, oomKill: null });
+  assert.deepEqual(parseMemory("kaputt", "oom_group_kill 2\n"), { peakMB: null, oomKill: null });
 });

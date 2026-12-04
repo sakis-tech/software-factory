@@ -106,12 +106,26 @@ Die Warteschlange deckt nur Browser-Tests ab. App-Bau (`npm run build`) und voll
 Die Zahlen stehen in `/etc/software-factory/config.json` und gelten ab dem nächsten gestarteten Lauf:
 
 ```json
-"e2e": { "maxRuns": 1, "workers": 2, "maxMinutes": 30 }
+"e2e": { "maxRuns": 1, "workers": 2, "maxMinutes": 30, "minFreeMB": 3500, "memWaitMinutes": 15 }
 ```
 
 - `maxRuns` (Standard 1): wie viele Testläufe gleichzeitig.
 - `workers` (Standard 2): wie viele Browser pro Testlauf. Eine kleinere Angabe im Aufruf bleibt erhalten, eine größere wird gekürzt.
 - `maxMinutes` (Standard 30): Danach wird ein Testlauf beendet, damit ein hängender Lauf den Platz nicht blockiert.
+- `minFreeMB` (Standard 3500): Ein Testlauf mit Platz startet erst, wenn so viel Speicher im Container frei ist. Gemessen wird an der cgroup (nicht belegbarer Speicher = `anon` + `shmem`), nicht mit `free`, das im Container den ganzen Host zeigt. Daneben laufende Vitest-Läufe der Teil-Agenten füllen den Container sonst so, dass der Browser-Test abstürzt.
+- `memWaitMinutes` (Standard 15): Höchstens so lange wartet ein Lauf auf freien Speicher, dann startet er trotzdem mit einem Hinweis.
+
+Weitere Einstellungen für Speicher in den Läufen:
+
+- `vitestWorkers` (Standard: keine Angabe): Setzt `FACTORY_VITEST_WORKERS` im Container. Ein Projekt kann diesen Wert in seiner `vitest.config` verwenden; ohne Angabe richtet es sich selbst nach Speichergrenze und Nachbarläufen (so in sakis-tech).
+- In metrics.jsonl steht je Lauf `memPeakMB` (Spitzenwert `memory.peak` des Containers), `oomKill` (Speichermangel-Abbrüche einzelner Prozesse) und `oomKilled` (Hauptprozess beendet). Der Runner liest die cgroup bei jedem Durchgang, also einmal pro `pollSeconds`; die letzte Minute vor dem Ende kann fehlen. `memory.peak` zählt den Datei-Cache mit, steht also oft an der Grenze, ohne dass etwas passiert. Maßgeblich ist `oomKill`.
+
+Zwei Werkzeuge im Job-Image helfen den Agenten:
+
+- `factory-mem` zeigt Grenze, belegten und freien Speicher des Containers und die größten Prozesse mit ihrem Arbeitsordner.
+- `factory-cleanup <worktree>` beendet alles, was in diesem Ordner läuft (Dev-Server, Testläufe eines Teil-Agenten). Gewählt wird nur nach dem Arbeitsordner der Prozesse, nie nach Namen im Befehl, und die eigenen Elternprozesse bleiben verschont (bei PROJ-11 traf ein `pkill -f` die Factory selbst). Der Merger ruft es vor `git worktree remove` auf.
+
+Die Abnahme übernimmt ein grünes `factory-verify` aus dem Bau, statt es neu zu starten, wenn es auf demselben Commit lief. Dafür legt der Runner beim Start der Abnahme ein grünes `verify.json` als `verify-build.json` ab. Gespart werden 7–11 Minuten je Abnahme-Runde.
 
 Gemessen bei einem Next.js-Projekt mit 104 Playwright-Tests: Ein Lauf mit 2 Browsern braucht gut 3 Minuten und in der Spitze 5,6 GB. Ein zweiter, gleichzeitig gestarteter Lauf hat 170 Sekunden gewartet und lief dann normal durch. Mit mehr Speicher im Container kann `maxRuns` steigen.
 

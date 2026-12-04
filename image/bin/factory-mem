@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Speicher dieses Containers (Plan 1.5). `free` zeigt im Container den ganzen Host (z. B. 24 GB) und taugt hier nicht.
+# Maßgeblich ist die Grenze der cgroup: belegt = anon + shmem (nicht freigebbar), frei = Grenze - belegt.
+#
+#   factory-mem          kurze Übersicht plus die 5 größten Prozesse
+#   factory-mem --free   nur die freien MB (für Skripte)
+set -uo pipefail
+CG=/sys/fs/cgroup
+max=$(cat "$CG/memory.max" 2>/dev/null || echo max)
+if [ "$max" = "max" ] || [ -z "$max" ]; then max=$(awk '/MemTotal/ {print $2 * 1024}' /proc/meminfo); fi
+anon=$(awk '$1 == "anon" {print $2}' "$CG/memory.stat" 2>/dev/null || echo 0)
+shmem=$(awk '$1 == "shmem" {print $2}' "$CG/memory.stat" 2>/dev/null || echo 0)
+used=$(( (anon + shmem) / 1048576 ))
+limit=$(( max / 1048576 ))
+free=$(( limit - used ))
+if [ "${1:-}" = "--free" ]; then echo "$free"; exit 0; fi
+peak=$(( $(cat "$CG/memory.peak" 2>/dev/null || echo 0) / 1048576 ))
+oom=$(awk '$1 == "oom_kill" {print $2}' "$CG/memory.events" 2>/dev/null || echo "?")
+echo "Speicher des Containers: Grenze ${limit} MB, belegt ${used} MB, frei ${free} MB (Spitze ${peak} MB, Speichermangel-Abbrüche: ${oom})"
+echo "Größte Prozesse (RSS in MB, Arbeitsordner, Befehl):"
+ps -eo pid=,rss=,args= --sort=-rss | head -5 | while read -r pid rss args; do
+  printf '  %6s MB  %s  %s\n' "$((rss / 1024))" "$(readlink "/proc/$pid/cwd" 2>/dev/null || echo '?')" "${args:0:90}"
+done
