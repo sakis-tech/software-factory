@@ -17,6 +17,9 @@ FACTORY_REPO="${FACTORY_LEAD_FACTORY_REPO:-}"
 # /retro nach jedem Merge (Pococks Skill, Name des Plugin-Befehls). Leer = aus.
 RETRO_CMD="${FACTORY_LEAD_RETRO_CMD-/mattpocock-skills:retro}"
 DATA_DIR="${FACTORY_DATA_DIR:-/var/lib/software-factory}"
+# Retro- und Verbesserungs-Chats beenden, wenn sie so viele Stunden ruhen (Plan 3.4/1.2: jeder hält ~0,4 GB Speicher).
+# Der Gesprächsverlauf bleibt erhalten (claude --resume). 0 = nie beenden.
+IDLE_HOURS="${FACTORY_LEAD_IDLE_HOURS:-6}"
 mkdir -p "$STATE_DIR/stage" "$STATE_DIR/sessions" "$STATE_DIR/improve-prs"
 log() { echo "$(date -Is) $*"; }
 
@@ -70,7 +73,8 @@ start_chat() { # $1 Schlüssel für sessions, $2 Chat-Name, $3 Prompt
   out=$(cd "$PROJECT_DIR" && { git pull -q --ff-only >/dev/null 2>&1 || true; } && claude --bg --remote-control "$2" --permission-mode auto "$3" 2>&1)
   id=$(echo "$out" | sed -n 's/.*backgrounded · \([0-9a-f]*\).*/\1/p' | head -1)
   log "chat=${id:-FEHLER} name=\"$2\" $(echo "$out" | tail -1)"
-  [ -n "$id" ] && echo "$id" >> "$STATE_DIR/sessions/$1"
+  [ -n "$id" ] || return 1
+  echo "$id" >> "$STATE_DIR/sessions/$1"
 }
 
 act() { # $1 Nr, $2 Titel, $3 Status
@@ -79,7 +83,51 @@ act() { # $1 Nr, $2 Titel, $3 Status
   out=$(cd "$PROJECT_DIR" && claude --bg --remote-control "$name" --permission-mode auto "$(prompt_for "$1" "$2" "$3")" 2>&1)
   id=$(echo "$out" | sed -n 's/.*backgrounded · \([0-9a-f]*\).*/\1/p' | head -1)
   log "issue=$1 status=$3 chat=${id:-FEHLER} $(echo "$out" | tail -1)"
-  [ -n "$id" ] && echo "$id" >> "$STATE_DIR/sessions/$1"
+  [ -n "$id" ] || return 1
+  echo "$id" >> "$STATE_DIR/sessions/$1"
+}
+
+# Plan 3.4: Scheitert der Start eines Chats, geht das Ereignis nicht verloren. Der alte Stand wird zurückgeschrieben,
+# dann versucht es der nächste Durchgang erneut, höchstens 5-mal je Ereignis.
+retry_later() { # $1 Stand-Datei, $2 alter Stand, $3 Ereignis (für Zähler und Log)
+  local n_file="$STATE_DIR/retries/$(echo "$3" | tr -c 'a-zA-Z0-9-' '_')" n
+  mkdir -p "$STATE_DIR/retries"
+  n=$(( $(cat "$n_file" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$n_file"
+  if [ "$n" -le 5 ]; then
+    if [ -n "$2" ]; then echo "$2" > "$1"; else rm -f "$1"; fi
+    log "$3: Chat-Start fehlgeschlagen, neuer Versuch im nächsten Durchgang ($n/5)"
+  else
+    log "$3: Chat-Start 5-mal fehlgeschlagen, aufgegeben"
+  fi
+}
+
+# Plan 3.4: Retro- und Verbesserungs-Chats ruhen nach ihrer Arbeit und halten Speicher. Beendet wird ein Chat nur,
+# wenn Claude Code ihn als ruhend meldet (status idle) und sein Gesprächsprotokoll seit IDLE_HOURS unverändert ist.
+# Chats zu offenen Issues (Rückfrage, Review) bleiben, bis das Issue fertig ist (archive).
+reap_idle() {
+  [ "$IDLE_HOURS" -gt 0 ] 2>/dev/null || return 0
+  local agents f id entry status sid cwd jsonl age
+  agents=$(claude agents --json 2>/dev/null) || return 0
+  for f in "$STATE_DIR"/sessions/retro-* "$STATE_DIR"/sessions/improve; do
+    [ -f "$f" ] || continue
+    while read -r id; do
+      [ -n "$id" ] || continue
+      entry=$(echo "$agents" | jq -c --arg id "$id" '[.[] | select(.id == $id)] | first // empty')
+      if [ -z "$entry" ]; then sed -i "/^$id\$/d" "$f"; continue; fi  # läuft schon nicht mehr
+      status=$(echo "$entry" | jq -r '.status // ""')
+      [ "$status" = "busy" ] && continue
+      sid=$(echo "$entry" | jq -r '.sessionId // ""'); cwd=$(echo "$entry" | jq -r '.cwd // ""')
+      jsonl="${HOME:-/root}/.claude/projects/$(echo "$cwd" | sed 's#[/.]#-#g')/$sid.jsonl"
+      [ -f "$jsonl" ] || continue
+      age=$(( ($(date +%s) - $(stat -c %Y "$jsonl")) / 3600 ))
+      [ "$age" -ge "$IDLE_HOURS" ] || continue
+      claude stop "$id" >/dev/null 2>&1; claude rm "$id" >/dev/null 2>&1
+      log "chat=$id ($(basename "$f")) beendet: ruht seit ${age} Std. (Verlauf bleibt: claude --resume)"
+      sed -i "/^$id\$/d" "$f"
+    done < "$f"
+    [ -s "$f" ] || rm -f "$f"
+  done
 }
 
 archive() { # $1 Nr: Chats eines fertigen Issues beenden (Gesprächsverlauf bleibt erhalten)
@@ -91,10 +139,12 @@ archive() { # $1 Nr: Chats eines fertigen Issues beenden (Gesprächsverlauf blei
 
 first=1
 while true; do
-  json=$(gh issue list -R "$REPO" --label factory --state all --limit 50 --json number,title,state,labels 2>/dev/null) || { sleep "$INTERVAL"; continue; }
-  while IFS=$'\t' read -r nr state title stage; do
+  json=$(gh issue list -R "$REPO" --label factory --state all --limit 50 --json number,title,state,stateReason,labels 2>/dev/null) || { sleep "$INTERVAL"; continue; }
+  while IFS=$'\t' read -r nr state reason title stage; do
     [ -n "$nr" ] || continue
     [ "$state" = "CLOSED" ] && stage="done"
+    # Plan 3.4: Ohne Merge geschlossen (nicht geplant, Duplikat) ist kein fertiges Feature: keine Retro.
+    [ "$state" = "CLOSED" ] && [ "$reason" != "COMPLETED" ] && stage="closed"
     stage=${stage:-new}
     f="$STATE_DIR/stage/$nr"; old=$(cat "$f" 2>/dev/null || echo "")
     [ "$stage" = "$old" ] && continue
@@ -102,13 +152,16 @@ while true; do
     log "issue=$nr $old -> $stage"
     if [ "$first" = 1 ] && [ -z "$old" ]; then continue; fi  # Beim allerersten Start nur merken
     case "$stage" in
-      question|failed|rejected|review) act "$nr" "$title" "$stage" ;;
+      question|failed|rejected|review) act "$nr" "$title" "$stage" || retry_later "$f" "$old" "issue=$nr $stage" ;;
+      closed) archive "$nr" ;;
       # paused (Limit-Pause) bewusst still: der Runner macht von selbst weiter, ein Chat würde selbst am Limit scheitern
       done)
         archive "$nr"
-        if [ -n "$RETRO_CMD" ]; then start_chat "retro-$nr" "#$nr retro: ${title:0:40}" "$(retro_prompt "$nr" "$title")"; fi ;;
+        if [ -n "$RETRO_CMD" ]; then
+          start_chat "retro-$nr" "#$nr retro: ${title:0:40}" "$(retro_prompt "$nr" "$title")" || retry_later "$f" "$old" "issue=$nr retro"
+        fi ;;
     esac
-  done < <(echo "$json" | jq -r '.[] | [.number, .state, .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')
+  done < <(echo "$json" | jq -r '.[] | [.number, .state, (.stateReason // ""), .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')
   # Vorschläge des Verbesserungs-Laufs im Factory-Repo: je neuem PR einmal einen Chat
   if [ -n "$FACTORY_REPO" ]; then
     prs=$(gh pr list -R "$FACTORY_REPO" --state open --search "Verbesserung in:title" --json number,title 2>/dev/null) || prs=""
@@ -118,9 +171,11 @@ while true; do
       [ -e "$f" ] && continue
       touch "$f"
       if [ "$first" = 1 ]; then log "improve-pr=$pnr schon offen beim Start, nur gemerkt"; continue; fi
-      start_chat "improve" "Factory-Verbesserung PR #$pnr" "$(improve_prompt "$pnr" "$ptitle")"
+      start_chat "improve" "Factory-Verbesserung PR #$pnr" "$(improve_prompt "$pnr" "$ptitle")" || retry_later "$f" "" "improve-pr=$pnr"
     done < <(echo "${prs:-[]}" | jq -r '.[] | select(.title|startswith("Verbesserung")) | [.number, .title] | @tsv')
   fi
+  # Ruhende Retro-/Verbesserungs-Chats alle 10 Durchgänge prüfen
+  tick=$(( ${tick:-0} + 1 )); [ $(( tick % 10 )) -eq 1 ] && reap_idle
   first=0
   sleep "$INTERVAL"
 done
