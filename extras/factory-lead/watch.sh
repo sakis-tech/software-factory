@@ -140,6 +140,8 @@ archive() { # $1 Nr: Chats eines fertigen Issues beenden (Gesprächsverlauf blei
 first=1
 while true; do
   json=$(gh issue list -R "$REPO" --label factory --state all --limit 50 --json number,title,state,stateReason,labels 2>/dev/null) || { sleep "$INTERVAL"; continue; }
+  # Achtung: Tab zählt für read als Leerraum, leere Felder fallen weg und verschieben den Rest. Deshalb liefert jq
+  # für jedes Feld einen Wert (stateReason "-", wenn leer); stage steht am Ende und darf leer sein.
   while IFS=$'\t' read -r nr state reason title stage; do
     [ -n "$nr" ] || continue
     [ "$state" = "CLOSED" ] && stage="done"
@@ -161,7 +163,7 @@ while true; do
           start_chat "retro-$nr" "#$nr retro: ${title:0:40}" "$(retro_prompt "$nr" "$title")" || retry_later "$f" "$old" "issue=$nr retro"
         fi ;;
     esac
-  done < <(echo "$json" | jq -r '.[] | [.number, .state, (.stateReason // ""), .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')
+  done < <(echo "$json" | jq -r '.[] | [.number, .state, (.stateReason // "-" | if . == "" then "-" else . end), .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')
   # Vorschläge des Verbesserungs-Laufs im Factory-Repo: je neuem PR einmal einen Chat
   if [ -n "$FACTORY_REPO" ]; then
     prs=$(gh pr list -R "$FACTORY_REPO" --state open --search "Verbesserung in:title" --json number,title 2>/dev/null) || prs=""
