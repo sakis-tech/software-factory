@@ -114,11 +114,12 @@ Die Zahlen stehen in `/etc/software-factory/config.json` und gelten ab dem näch
 - `maxMinutes` (Standard 30): Danach wird ein Testlauf beendet, damit ein hängender Lauf den Platz nicht blockiert.
 - `minFreeMB` (Standard 3500): Ein Testlauf mit Platz startet erst, wenn so viel Speicher im Container frei ist. Gemessen wird an der cgroup (nicht belegbarer Speicher = `anon` + `shmem`), nicht mit `free`, das im Container den ganzen Host zeigt. Daneben laufende Vitest-Läufe der Teil-Agenten füllen den Container sonst so, dass der Browser-Test abstürzt.
 - `memWaitMinutes` (Standard 15): Höchstens so lange wartet ein Lauf auf freien Speicher, dann startet er trotzdem mit einem Hinweis.
+- Auch eine Vitest-Suite (Hauptprozess `vitest`) wartet vor dem Start, bis `FACTORY_VITEST_MIN_FREE_MB` (Standard 2500) frei sind, ohne Platz-Sperre. Bei PROJ-12 kam es zu 8 Speichermangel-Abbrüchen, als Teil-Agenten Vitest neben dem wachsenden Dev-Server eines Browser-Tests starteten.
 
 Weitere Einstellungen für Speicher in den Läufen:
 
 - `vitestWorkers` (Standard: keine Angabe): Setzt `FACTORY_VITEST_WORKERS` im Container. Ein Projekt kann diesen Wert in seiner `vitest.config` verwenden; ohne Angabe richtet es sich selbst nach Speichergrenze und Nachbarläufen (so in sakis-tech).
-- In metrics.jsonl steht je Lauf `memPeakMB` (Spitzenwert `memory.peak` des Containers), `oomKill` (Speichermangel-Abbrüche einzelner Prozesse) und `oomKilled` (Hauptprozess beendet). Der Runner liest die cgroup bei jedem Durchgang, also einmal pro `pollSeconds`; die letzte Minute vor dem Ende kann fehlen. `memory.peak` zählt den Datei-Cache mit, steht also oft an der Grenze, ohne dass etwas passiert. Maßgeblich ist `oomKill`.
+- In metrics.jsonl steht je Lauf `oomAt` (Zeitpunkte der Abbrüche, auf einen Durchgang genau; dazu `job:oom` im Journal), `memPeakMB` (Spitzenwert `memory.peak` des Containers), `oomKill` (Speichermangel-Abbrüche einzelner Prozesse) und `oomKilled` (Hauptprozess beendet). Der Runner liest die cgroup bei jedem Durchgang, also einmal pro `pollSeconds`; die letzte Minute vor dem Ende kann fehlen. `memory.peak` zählt den Datei-Cache mit, steht also oft an der Grenze, ohne dass etwas passiert. Maßgeblich ist `oomKill`.
 
 Zwei Werkzeuge im Job-Image helfen den Agenten:
 

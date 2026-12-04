@@ -317,7 +317,16 @@ export const agentLimits = (cfg: Config) => [
 // und legt sie außerhalb des Job-Ordners ab (dort schreibt der Agent). finish() übernimmt sie in metrics.jsonl.
 // Was in der letzten Minute vor dem Ende passiert, kann fehlen; ein Abbruch des Hauptprozesses steht in oomKilled.
 
-export type MemorySample = { peakMB: number | null; oomKill: number | null };
+export type MemorySample = { peakMB: number | null; oomKill: number | null; oomAt?: string[] };
+
+/** Neuer Messwert zum gespeicherten: Steigt oom_kill, wird der Zeitpunkt vermerkt (je neuem Abbruch einmal, höchstens 50). */
+export function mergeMemory(prev: MemorySample | null, sample: MemorySample, now: string): MemorySample {
+  const before = prev?.oomKill ?? 0;
+  const oomAt = [...(prev?.oomAt ?? [])];
+  const added = Math.max(0, (sample.oomKill ?? 0) - before);
+  for (let i = 0; i < added && oomAt.length < 50; i++) oomAt.push(now);
+  return { ...sample, oomAt };
+}
 
 export function parseMemory(peak: string | null, events: string | null): MemorySample {
   const bytes = peak === null ? NaN : Number(peak.trim());
@@ -336,7 +345,12 @@ function sampleMemory(cfg: Config, c: Container) {
     const sample = parseMemory(read("memory.peak"), read("memory.events"));
     if (sample.peakMB === null) return;
     mkdirSync(join(cfg.dataDir, "memory"), { recursive: true });
-    writeFileSync(memoryFile(cfg, c.id), JSON.stringify(sample));
+    let prev: MemorySample | null = null;
+    try { prev = JSON.parse(readFileSync(memoryFile(cfg, c.id), "utf8")); } catch {}
+    const merged = mergeMemory(prev, sample, new Date().toISOString());
+    // Zeitpunkt jedes Speichermangel-Abbruchs im Journal (Genauigkeit: ein Durchgang, pollSeconds)
+    if ((merged.oomKill ?? 0) > (prev?.oomKill ?? 0)) log("job:oom", { repo: c.repo, issue: c.issue, phase: c.phase, oomKill: merged.oomKill, peakMB: merged.peakMB });
+    writeFileSync(memoryFile(cfg, c.id), JSON.stringify(merged));
     return;
   }
 }
@@ -802,7 +816,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       status: metricStatus, problem, reported: status,
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
-      memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null,
+      memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }
   archiveRun(cfg, c.repo, c.issue, c.phase);
@@ -811,7 +825,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
     status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model,
-    memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null,
+    memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
   }) + "\n");
 
   await docker(["rm", "-f", c.name]).catch(() => {});

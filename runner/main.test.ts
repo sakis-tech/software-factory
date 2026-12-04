@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstat
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  parseMemory,
+  parseMemory, mergeMemory,
   activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
@@ -577,4 +577,14 @@ test("parseMemory liest Spitzenwert und Speichermangel-Abbrüche aus der cgroup 
   assert.deepEqual(parseMemory("9663676416\n", "low 0\nhigh 0\nmax 12\noom 1\noom_kill 3\noom_group_kill 0\n"), { peakMB: 9216, oomKill: 3 });
   assert.deepEqual(parseMemory(null, null), { peakMB: null, oomKill: null });
   assert.deepEqual(parseMemory("kaputt", "oom_group_kill 2\n"), { peakMB: null, oomKill: null });
+});
+
+test("mergeMemory vermerkt den Zeitpunkt jedes neuen Speichermangel-Abbruchs", () => {
+  const a = mergeMemory(null, { peakMB: 100, oomKill: 0 }, "t1");
+  assert.deepEqual(a, { peakMB: 100, oomKill: 0, oomAt: [] });
+  const b = mergeMemory(a, { peakMB: 9216, oomKill: 2 }, "t2");
+  assert.deepEqual(b.oomAt, ["t2", "t2"]);
+  const c = mergeMemory(b, { peakMB: 9216, oomKill: 2 }, "t3");
+  assert.deepEqual(c.oomAt, ["t2", "t2"]);
+  assert.deepEqual(mergeMemory(c, { peakMB: 9216, oomKill: 3 }, "t4").oomAt, ["t2", "t2", "t4"]);
 });
