@@ -105,14 +105,17 @@ PLAYBOOK="/factory/workflows/$WORKFLOW/playbook.md"
 
 # Ein Claude-Code-Aufruf. Alle Aufrufe eines Laufs landen hintereinander in /work/claude.jsonl.
 # step.sh schließt den Aufruf, wenn der Agent den Schritt fertig gemeldet hat, Claude Code aber wegen Hintergrund-Arbeit nicht endet.
+# Der Auftrag kommt über die Standard-Eingabe, nicht als Argument: Sonst steht er in der Prozessliste, und ein
+# `pgrep -f`/`pkill -f` eines Teil-Agenten mit Wörtern aus dem Auftrag trifft Claude Code selbst (PROJ-11, sakis-tech#145).
 run_claude() {
-  /factory/step.sh claude -p "$1" \
+  printf '%s' "$1" > /work/step-prompt.md
+  /factory/step.sh claude -p \
     --append-system-prompt-file "$PLAYBOOK" \
     --add-dir "/factory/workflows" \
     --model "$MODEL" \
     --dangerously-skip-permissions \
     --output-format stream-json --verbose \
-    >> /work/claude.jsonl 2>> /work/claude.err < /dev/null
+    >> /work/claude.jsonl 2>> /work/claude.err < /work/step-prompt.md
 }
 
 # Hat der Agent schon einen Endstand gemeldet (Rückfrage, Fehlschlag …)? Dann keinen weiteren Schritt starten.

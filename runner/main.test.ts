@@ -406,6 +406,12 @@ test("step.sh: endet der Aufruf nach der Meldung von selbst, bleibt sein Exit-Co
   assert.equal(runStep(work, `date > "${work}/step-done"; sleep 1; exit 3`, 60).code, 3);
 });
 
+test("step.sh: gibt die Standard-Eingabe an den Aufruf weiter (Auftrag für Claude Code)", () => {
+  const r = spawnSync("bash", [stepSh, "bash", "-c", "cat"], { env: { ...process.env, FACTORY_WORK: tmp() }, input: "/implement-spec Auftrag", encoding: "utf8", timeout: 30_000 });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, "/implement-spec Auftrag");
+});
+
 test("factory-report done: legt die Fertig-Meldung an, lehnt aber bei offenen Änderungen ab", () => {
   const work = tmp();
   const run = (args: string[]) => spawnSync("bash", [report, ...args], { env: { ...process.env, FACTORY_WORK: work }, encoding: "utf8" });

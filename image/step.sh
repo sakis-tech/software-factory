@@ -16,7 +16,9 @@ DONE="$WORKDIR/step-done"
 GRACE="${FACTORY_DONE_GRACE_SECONDS:-180}"   # so lange darf Claude Code nach der Meldung noch selbst zum Ende kommen
 rm -f "$DONE"
 
-"$@" &
+# Standard-Eingabe ausdrücklich weitergeben: Ein Hintergrund-Befehl bekäme sonst /dev/null, und Claude Code liest den
+# Auftrag von dort (entrypoint.sh, run_claude).
+"$@" <&0 &
 PID=$!
 trap 'kill -TERM "$PID" 2>/dev/null' TERM INT
 
