@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Führt die Pflicht-Checks aus .factory/setup.json auf dem aktuellen Commit aus
-# und schreibt das Ergebnis nach /work/verify.json und /work/verify.md.
+# und schreibt das Ergebnis nach /work/verify.json und /work/verify.md, die volle Ausgabe je Check nach /work/verify-logs/<check>.log.
 # Der Runner akzeptiert einen Bau nur, wenn verify.json grün ist und zum gepushten Commit passt.
 #
 #   factory-verify            (im Repo-Ordner aufrufen, ohne uncommittete Änderungen)
@@ -24,16 +24,21 @@ if ! CHECKS=$(jq -er '.checks | select(type == "object") | to_entries | map(sele
 fi
 
 SHA=$(git rev-parse HEAD)
+# Volle Ausgabe je Check (nach PROJ-13): verify.json und die Konsole zeigen nur die letzten 25 Zeilen. Ohne Datei
+# musste der Bau rote Browser-Tests ein zweites Mal laufen lassen, nur um zu sehen, welcher Test rot war (je ~20 min).
+LOGDIR="$WORKDIR/verify-logs"
+rm -rf "$LOGDIR"; mkdir -p "$LOGDIR"
 RESULTS="[]"; FAILED=0
 MD="| Check | Befehl | Ergebnis |\n|---|---|---|\n"
 while IFS=$'\t' read -r NAME CMD; do
   [ -z "$NAME" ] && continue
   echo "▶ $NAME: $CMD"
-  OUT=$(bash -lc "$CMD" </dev/null 2>&1); CODE=$?
-  TAIL=$(printf "%s" "$OUT" | tail -n 25)
-  if [ $CODE -eq 0 ]; then echo "  ✓ bestanden"; ICON="✅"; else echo "  ✗ fehlgeschlagen (Exit $CODE)"; printf "%s\n" "$TAIL"; ICON="❌ Exit $CODE"; FAILED=1; fi
+  LOG="$LOGDIR/$(printf "%s" "$NAME" | tr -c 'A-Za-z0-9_-' '_').log"
+  bash -lc "$CMD" </dev/null >"$LOG" 2>&1; CODE=$?
+  TAIL=$(tail -n 25 "$LOG")
+  if [ $CODE -eq 0 ]; then echo "  ✓ bestanden"; ICON="✅"; else echo "  ✗ fehlgeschlagen (Exit $CODE), volle Ausgabe: $LOG"; printf "%s\n" "$TAIL"; ICON="❌ Exit $CODE"; FAILED=1; fi
   MD+="| $NAME | \`$CMD\` | $ICON |\n"
-  RESULTS=$(jq --arg n "$NAME" --arg c "$CMD" --argjson e $CODE --arg t "$TAIL" '. + [{name:$n, cmd:$c, exit:$e, tail:$t}]' <<<"$RESULTS")
+  RESULTS=$(jq --arg n "$NAME" --arg c "$CMD" --argjson e $CODE --arg t "$TAIL" --arg l "$LOG" '. + [{name:$n, cmd:$c, exit:$e, tail:$t, log:$l}]' <<<"$RESULTS")
 done <<< "$CHECKS"
 
 jq -n --arg sha "$SHA" --argjson r "$RESULTS" --argjson ok $([ $FAILED -eq 0 ] && echo true || echo false) \

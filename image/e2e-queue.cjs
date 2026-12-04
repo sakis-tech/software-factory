@@ -60,7 +60,39 @@
       const rest = argv.slice(2);
       if (rest.some((a) => a === "--help" || a === "-h" || a === "--version" || a === "-v" || a === "list")) return;
       const num = (v, fallback) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : fallback);
-      waitForMemory("Tests (Vitest)", num(process.env.FACTORY_VITEST_MIN_FREE_MB, 2500), num(process.env.FACTORY_E2E_MEM_WAIT_MINUTES, 15));
+      const waitMinutes = num(process.env.FACTORY_E2E_MEM_WAIT_MINUTES, 15);
+      // Nachbesserung nach PROJ-13: Läuft gerade ein Browser-Test, wartet Vitest, bis er fertig ist (höchstens
+      // waitMinutes). Der freie Speicher beim Start sagt dann nichts: Der Dev-Server des Browser-Tests wächst erst
+      // danach auf mehrere GB (PROJ-13: Vitest startete 1 min nach dem Browser-Test bei genug freiem Speicher, kurz
+      // darauf 2 Speichermangel-Abbrüche). Belegt ist ein Platz, solange jemand die Sperre seiner Datei hält.
+      const { spawnSync } = require("node:child_process");
+      const dir = process.env.FACTORY_E2E_LOCK_DIR || "/tmp/factory-e2e";
+      const e2eRunning = () => {
+        let names;
+        try { names = fs.readdirSync(dir).filter((n) => /^slot-\d+\.lock$/.test(n)); } catch { return false; }
+        return names.some((n) => {
+          let fd;
+          try {
+            fd = fs.openSync(`${dir}/${n}`, "a");
+            const r = spawnSync("flock", ["-n", "3"], { stdio: ["ignore", "ignore", "ignore", fd] });
+            return !r.error && r.status !== 0;
+          } catch { return false; } finally { if (fd !== undefined) fs.closeSync(fd); }
+        });
+      };
+      if (e2eRunning()) {
+        const start = Date.now();
+        say("Warte mit Vitest, bis die laufenden Browser-Tests fertig sind: Ihr Dev-Server braucht gleich viel Speicher. Das ist kein Fehler. Nicht abbrechen, es geht von selbst weiter.");
+        let lastNote = Date.now();
+        while (e2eRunning() && Date.now() - start < waitMinutes * 60_000) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+          if (Date.now() - lastNote >= 60_000) {
+            say(`Warte weiter auf das Ende der Browser-Tests (seit ${Math.round((Date.now() - start) / 1000)} s) …`);
+            lastNote = Date.now();
+          }
+        }
+        say(`Vitest startet nach ${Math.round((Date.now() - start) / 1000)} s${e2eRunning() ? " (Browser-Tests laufen noch, Wartezeit abgelaufen)" : ""}.`);
+      }
+      waitForMemory("Tests (Vitest)", num(process.env.FACTORY_VITEST_MIN_FREE_MB, 2500), waitMinutes);
       return;
     }
     if (argv[2] !== "test") return;

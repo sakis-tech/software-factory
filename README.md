@@ -114,7 +114,7 @@ Die Zahlen stehen in `/etc/software-factory/config.json` und gelten ab dem näch
 - `maxMinutes` (Standard 30): Danach wird ein Testlauf beendet, damit ein hängender Lauf den Platz nicht blockiert.
 - `minFreeMB` (Standard 3500): Ein Testlauf mit Platz startet erst, wenn so viel Speicher im Container frei ist. Gemessen wird an der cgroup (nicht belegbarer Speicher = `anon` + `shmem`), nicht mit `free`, das im Container den ganzen Host zeigt. Daneben laufende Vitest-Läufe der Teil-Agenten füllen den Container sonst so, dass der Browser-Test abstürzt.
 - `memWaitMinutes` (Standard 15): Höchstens so lange wartet ein Lauf auf freien Speicher, dann startet er trotzdem mit einem Hinweis.
-- Auch eine Vitest-Suite (Hauptprozess `vitest`) wartet vor dem Start, bis `FACTORY_VITEST_MIN_FREE_MB` (Standard 2500) frei sind, ohne Platz-Sperre. Bei PROJ-12 kam es zu 8 Speichermangel-Abbrüchen, als Teil-Agenten Vitest neben dem wachsenden Dev-Server eines Browser-Tests starteten.
+- Auch eine Vitest-Suite (Hauptprozess `vitest`) wartet vor dem Start, bis `FACTORY_VITEST_MIN_FREE_MB` (Standard 2500) frei sind, ohne Platz-Sperre. Bei PROJ-12 kam es zu 8 Speichermangel-Abbrüchen, als Teil-Agenten Vitest neben dem wachsenden Dev-Server eines Browser-Tests starteten. Läuft gerade ein Browser-Test (ein Platz ist belegt), wartet Vitest zuerst, bis er fertig ist (höchstens `memWaitMinutes`): Beim Start des Browser-Tests ist noch viel Speicher frei, sein Dev-Server wächst erst danach auf mehrere GB. Bei PROJ-13 blieben so trotz Speicher-Schwelle 3 Abbrüche im Bau.
 
 Weitere Einstellungen für Speicher in den Läufen:
 
@@ -125,6 +125,8 @@ Zwei Werkzeuge im Job-Image helfen den Agenten:
 
 - `factory-mem` zeigt Grenze, belegten und freien Speicher des Containers und die größten Prozesse mit ihrem Arbeitsordner.
 - `factory-cleanup <worktree>` beendet alles, was in diesem Ordner läuft (Dev-Server, Testläufe eines Teil-Agenten). Gewählt wird nur nach dem Arbeitsordner der Prozesse, nie nach Namen im Befehl, und die eigenen Elternprozesse bleiben verschont (bei PROJ-11 traf ein `pkill -f` die Factory selbst). Der Merger ruft es vor `git worktree remove` auf.
+
+`factory-verify` schreibt die volle Ausgabe jedes Checks nach `/work/verify-logs/<check>.log` und nennt bei Rot diesen Pfad; in `verify.json` stehen nur die letzten 25 Zeilen (Feld `log` mit dem Pfad). Bei PROJ-13 ließ der Bau die Browser-Suite zweimal nur deshalb erneut laufen, um den roten Test zu finden (je rund 20 Minuten).
 
 Die Abnahme übernimmt ein grünes `factory-verify` aus dem Bau, statt es neu zu starten, wenn es auf demselben Commit lief. Dafür legt der Runner beim Start der Abnahme ein grünes `verify.json` als `verify-build.json` ab. Gespart werden 7–11 Minuten je Abnahme-Runde.
 
