@@ -36,7 +36,7 @@ export type Config = {
   /** Verbesserungs-Lauf automatisch alle X Tage (zusätzlich zu `factory-improve`). Standard: aus */
   improve?: { everyDays?: number; afterEachFeature?: boolean };
   /** Vorschau pro PR mit Passwortschutz (Nutzer "factory"). Mit domain über HTTPS, sonst http://<host>:<4000+slot> */
-  preview?: { host: string; domain?: string; password: string; max?: number; memory?: string };
+  preview?: { host: string; domain?: string; publicUrl?: string; password: string; max?: number; memory?: string };
 };
 
 type Comment = { author: { login: string } | null; body: string; createdAt: string };
@@ -853,8 +853,10 @@ async function listPreviews(): Promise<Preview[]> {
   return result;
 }
 
+// publicUrl: eigene Adresse für Platz 1, wenn ein Proxy davor sitzt (z. B. `tailscale serve` auf Port 443 → 4001).
 export const previewLink = (cfg: Config, slot: number) =>
-  cfg.preview?.domain ? `https://${cfg.preview.domain}:${PREVIEW_PORT(slot)}` : `http://${cfg.preview?.host}:${PREVIEW_PORT(slot)}`;
+  slot === 1 && cfg.preview?.publicUrl ? cfg.preview.publicUrl
+  : cfg.preview?.domain ? `https://${cfg.preview.domain}:${PREVIEW_PORT(slot)}` : `http://${cfg.preview?.host}:${PREVIEW_PORT(slot)}`;
 
 export function caddyConfig(cfg: Config, slots: number[], hash: string): string {
   const domain = cfg.preview?.domain;
@@ -934,6 +936,8 @@ async function syncPreviews(cfg: Config, repo: string, issues: Issue[]) {
       "--label", `sf.sha=${pr.sha}`, "--label", `sf.slot=${slot}`,
       "-p", `127.0.0.1:${INTERNAL_PORT(slot)}:3000`,
       "--memory", cfg.preview.memory ?? "1500m", "--pids-limit", "2048",
+      // Die Adresse, die der Mensch öffnet: für Links, die die App selbst baut (z. B. in Mails). Keine Zugangsdaten.
+      "-e", `PREVIEW_PUBLIC_URL=${previewLink(cfg, slot)}`,
       "-v", `${src}/app:/app`, "--entrypoint", "/factory/preview.sh", image]);
     changed = true;
     const link = previewLink(cfg, slot);

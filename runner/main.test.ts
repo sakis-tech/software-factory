@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   parseMemory, mergeMemory,
-  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -587,4 +587,12 @@ test("mergeMemory vermerkt den Zeitpunkt jedes neuen Speichermangel-Abbruchs", (
   const c = mergeMemory(b, { peakMB: 9216, oomKill: 2 }, "t3");
   assert.deepEqual(c.oomAt, ["t2", "t2"]);
   assert.deepEqual(mergeMemory(c, { peakMB: 9216, oomKill: 3 }, "t4").oomAt, ["t2", "t2", "t4"]);
+});
+
+test("previewLink: publicUrl gilt für Platz 1, sonst Domain oder Host mit Port", () => {
+  const withPublic = cfg({ preview: { host: "h", publicUrl: "https://vorschau.example/", password: "x" } });
+  assert.equal(previewLink(withPublic, 1), "https://vorschau.example/");
+  assert.equal(previewLink(withPublic, 2), "http://h:4002");
+  assert.equal(previewLink(cfg({ preview: { host: "h", domain: "d.example", password: "x" } }), 1), "https://d.example:4001");
+  assert.equal(previewLink(cfg({ preview: { host: "h", password: "x" } }), 1), "http://h:4001");
 });

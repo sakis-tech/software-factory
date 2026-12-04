@@ -270,6 +270,7 @@ Die Konfiguration liegt in `/etc/software-factory/config.json`. Die wichtigsten 
 | `containerMemory` | `3g` | Arbeitsspeicher pro Agent-Container |
 | `preview.max` | `1` | Gleichzeitige Vorschauen |
 | `preview.domain` | leer | Subdomain für HTTPS-Vorschauen (Schritt 6b) |
+| `preview.publicUrl` | leer | Eigene Adresse der ersten Vorschau, wenn ein Proxy davor sitzt (z. B. `tailscale serve` von 443 auf Port 4001). Steht dann im PR-Kommentar und kommt als `PREVIEW_PUBLIC_URL` in den Vorschau-Container, damit die App ihre Links (etwa in Mails) darauf baut. |
 | `allowedUsers` | `[]` | Weitere GitHub-Nutzer, deren Antworten und Änderungswünsche die Factory annimmt. Dein eigener Login zählt immer |
 | `improve.everyDays` | `0` (aus) | Automatischer Verbesserungs-Lauf alle X Tage. Sonst nur mit `factory-improve` |
 
