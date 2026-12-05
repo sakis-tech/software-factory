@@ -639,3 +639,21 @@ test("previewLink: publicUrl gilt für Platz 1, sonst Domain oder Host mit Port"
   assert.equal(previewLink(cfg({ preview: { host: "h", domain: "d.example", password: "x" } }), 1), "https://d.example:4001");
   assert.equal(previewLink(cfg({ preview: { host: "h", password: "x" } }), 1), "http://h:4001");
 });
+
+// ---------- Regelheft je Phase (Paket 4) ----------
+
+test("Playbook: feste Regeln getrennt, je Phase ein Kapitel, entrypoint fügt nur die eigene Phase an", () => {
+  const wf = new URL("../workflows/pocock/", import.meta.url);
+  const core = readFileSync(new URL("playbook.md", wf), "utf8");
+  assert.ok(core.includes("## Feste Regeln"), "feste Regeln fehlen");
+  assert.ok(!/^## Phase /m.test(core), "Phasen-Kapitel gehören nach phases/");
+  const want: Record<string, string> = { check: "## Phase „Prüfung\"", build: "## Phase „Bau\"", accept: "## Phase „Abnahme\"" };
+  for (const [phase, head] of Object.entries(want)) {
+    const text = readFileSync(new URL(`phases/${phase}.md`, wf), "utf8");
+    assert.ok(text.startsWith(head), `phases/${phase}.md beginnt nicht mit ${head}`);
+  }
+  // Die Schritt-Dateien des Baus verweisen auf „Ende eines Schritts“: steht im Bau-Kapitel
+  assert.ok(readFileSync(new URL("phases/build.md", wf), "utf8").includes("**Ende eines Schritts**"));
+  const entry = readFileSync(new URL("../image/entrypoint.sh", import.meta.url), "utf8");
+  assert.ok(entry.includes('PHASE_RULES="/factory/workflows/$WORKFLOW/phases/$PHASE.md"'));
+});

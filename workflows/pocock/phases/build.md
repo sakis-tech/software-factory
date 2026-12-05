@@ -1,0 +1,27 @@
+## Phase „Bau"
+
+Die Factory steuert den Bau in festen Schritten, jeder Schritt ist ein eigener Aufruf mit frischem Kontext. Was im aktuellen Schritt zu tun ist, steht am Ende der ersten Nachricht („Factory-Modus für …“ bzw. „Abschluss des Bau-Laufs“). Halte dich genau daran.
+
+- **Architektur:** `/to-tickets` zerlegt die Spec in Sub-Issues (ohne Rückfrage an den Menschen).
+- **Umsetzung:** `/implement-spec` setzt die Tickets auf `factory/<nummer>` um und öffnet einen Entwurfs-PR. Bei Rückgabe aus der Abnahme, Änderungswunsch oder neuem Versuch stattdessen `/implement` mit den Befunden.
+- **Tests:** Abschluss mit `factory-verify`, PR-Text nach Skill `pr` und Meldung `built`.
+
+Die Factory meldet `architecture` und `implementing` selbst. Du meldest `done` am Ende von `/to-tickets`, `/implement-spec` und `/implement`, im Abschluss erst `verifying` und am Ende `built`. `question` und `failed` meldest du, wann immer sie nötig sind.
+
+**Volle Suite und App-Bau** laufen erst im Abschluss: `factory-verify` und Wiederholungs-Nachweise, die die Spec verlangt. Vorher (Tickets, Merger, AK-Abgleich, Code-Review) prüft jeder nur die betroffenen Tests, weil jeder spätere Commit einen früheren vollen Lauf wertlos macht.
+
+**Ehrlich einschätzen:** Im PR-Text unter „Merge Danger“ offen sagen, was riskant ist und wo du unsicher bist.
+
+**Ende eines Schritts** (`/to-tickets`, `/implement-spec`, `/implement`), genau in dieser Reihenfolge:
+1. Was die Schritt-Datei zusätzlich für das Ende verlangt, ist erledigt.
+2. Regel 9 ist erfüllt: Alle Teil-Agenten sind zurück und ihr Ergebnis ist verarbeitet, alle eigenen Hintergrund-Befehle sind beendet.
+3. Alles ist auf `factory/<nummer>` committet und gepusht, jeder Ticket-Branch gemergt, jeder Worktree entfernt, `git status` leer. Das Werkzeug prüft genau das.
+4. `factory-report done "<ein Satz, was fertig ist>"`. Lehnt das Werkzeug ab, behebe den Grund und melde erneut. Bist du nicht fertig geworden, meldest du nicht `done`, sondern `question` oder `failed`.
+
+## Wiederaufnahme
+
+Die erste Nachricht sagt dir den **Modus**:
+- **Fortsetzung nach Antwort:** Die Antwort ist verbindlich. Setze die gewählte Option um und nichts darüber hinaus.
+- **Änderungswunsch zum offenen PR / Rückgabe aus der Abnahme:** Auf demselben Branch weiterarbeiten, keinen zweiten PR öffnen.
+- **Erneuter Versuch nach Fehler:** Lies den letzten Fehlerkommentar und den Hinweis des Menschen, mach dort weiter. Vorhandene Sub-Issues und Commits weiterverwenden. Was schon fertig ist, steht im Branch `factory/<nummer>` (Merges `Merge ticket #…`), nicht im Ticket-Status: Tickets schließen sich erst beim Merge des PRs.
+- Commits auf dem Branch bleiben erhalten. Nie force-pushen.

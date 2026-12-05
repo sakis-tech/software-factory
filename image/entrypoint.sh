@@ -93,9 +93,14 @@ fi
 export FACTORY_DEFAULT_BRANCH="$DEFAULT_BRANCH"
 MODE="${MODE:-new}"
 
-# Playbook des Workflows
+# Playbook des Workflows: feste Regeln plus nur das Kapitel der eigenen Phase (phases/<phase>.md)
 PLAYBOOK="/factory/workflows/$WORKFLOW/playbook.md"
 [ -f "$PLAYBOOK" ] || { log "Playbook fehlt: $PLAYBOOK (Workflow '$WORKFLOW' unbekannt)"; exit 1; }
+PHASE_RULES="/factory/workflows/$WORKFLOW/phases/$PHASE.md"
+if [ -f "$PHASE_RULES" ]; then
+  { cat "$PLAYBOOK"; echo; cat "$PHASE_RULES"; } > /tmp/factory-playbook.md
+  PLAYBOOK=/tmp/factory-playbook.md
+fi
 
 # Ein Claude-Code-Aufruf. Alle Aufrufe eines Laufs landen hintereinander in /work/claude.jsonl.
 # step.sh schließt den Aufruf, wenn der Agent den Schritt fertig gemeldet hat, Claude Code aber wegen Hintergrund-Arbeit nicht endet.

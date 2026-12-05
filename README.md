@@ -46,7 +46,8 @@ Eigener Docker-Container pro Issue
 - **Runner** (`runner/`): kleiner Dienst auf dem Server. Holt Issues, startet Container, setzt Labels und Board-Status. Schreibt selbst keinen Code.
 - **Job-Image** (`image/`): Claude Code, GitHub CLI, git, Node und Chromium (für Tests und Screenshots).
 - **Handbuch** (Anweisungstexte für die Agenten, im Image unter `/factory/`):
-  - `workflows/pocock/playbook.md`: feste Regeln (Stand melden, bei Unklarheit fragen statt raten, Pflicht-Checks, nie selbst mergen) und die Phasen Prüfung, Bau, Abnahme
+  - `workflows/pocock/playbook.md`: feste Regeln (Stand melden, bei Unklarheit fragen statt raten, Pflicht-Checks, nie selbst mergen)
+  - `workflows/pocock/phases/check.md`, `build.md`, `accept.md`: je ein Kapitel für Prüfung, Bau und Abnahme. Jeder Lauf bekommt die festen Regeln plus nur das Kapitel seiner Phase (`image/entrypoint.sh`).
   - `workflows/pocock/steps/`: Zusatz-Anweisungen je Bau-Schritt
   - `workflows/pocock/helfer.md`: ein Zettel mit allen Regeln für Teil-Agenten; jeder Auftrag an einen Teil-Agenten verweist darauf
   - `stacks/`: Regeln für einen bestimmten Stack (z. B. `nextjs`, `supabase`). Welche gelten, steht in `docs/stack.md` des Projekts.

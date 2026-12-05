@@ -18,7 +18,8 @@ Die Factory arbeitet nach dem Entwicklungsworkflow von **Matt Pocock** und nutzt
 
 Was die Agenten tun sollen, steht in diesen Dateien (alle im Job-Image unter `/factory/`):
 
-- `workflows/pocock/playbook.md`: feste Regeln und die drei Phasen Prüfung, Bau, Abnahme
+- `workflows/pocock/playbook.md`: feste Regeln für jeden Lauf
+- `workflows/pocock/phases/<phase>.md`: das Kapitel der Phase (Prüfung, Bau, Abnahme); ein Lauf bekommt nur sein eigenes
 - `workflows/pocock/steps/*.md`: Zusatz-Anweisungen je Bau-Schritt (`/to-tickets`, `/implement-spec`, `/implement`, Abschluss)
 - `workflows/pocock/helfer.md`: alle Regeln für Teil-Agenten auf einer Seite; jeder Auftrag an einen Teil-Agenten verweist darauf
 - `stacks/<name>.md`: Regeln je Stack (welche gelten, steht in `docs/stack.md` des Projekts)
