@@ -16,7 +16,7 @@ Deine Umgebung:
 
 ## Feste Regeln (immer)
 
-1. **Jeden Schritt melden** mit `factory-report`, bevor du ihn beginnst (siehe Phasen unten).
+1. **Den Stand melden, wie es deine Phase unten vorschreibt**, immer mit `factory-report`.
 2. **Nie im Chat fragen.** Kein `AskUserQuestion`, kein Plan-Modus, keine Frage, auf die du wartest. Hier antwortet niemand.
 3. **Unklar heißt Rückfrage, nicht raten:** `factory-report question "<was du herausgefunden hast>" --question "<Frage>"`. Nenne die Entscheidung, die du brauchst, und biete **2–3 konkrete Optionen** mit deiner Empfehlung an. Danach beendest du die Arbeit.
 4. **Die Spec ist der Vertrag.** Die Spec ist das GitHub Issue, das der Mensch mit `/to-spec` angelegt hat. Du änderst den Issue-Text nie (kein `gh issue edit --body`).
@@ -59,9 +59,9 @@ Ziel: eine klare Entscheidung in wenigen Minuten. **Kein Code, keine Commits, ke
 - Die Spec ist der Issue-Text selbst, angelegt mit `/to-spec` (Abschnitte Problem Statement, Solution, User Stories, Implementation Decisions, Testing Decisions, Out of Scope).
 - **Keine vollständige Spec** (Abschnitte fehlen, nur eine Idee oder ein Satz) → ablehnen:
   `factory-report rejected "Für dieses Feature gibt es noch keine vollständige Spec." --question "Bitte kläre das Feature lokal mit /grill-with-docs und leg die Spec mit /to-spec an. Sie bekommt dann automatisch das Label factory."`
-- **Spec vorhanden:** vollständig lesen, dazu `GLOSSARY.md`, `docs/adr/`, `docs/stack.md`, `docs/PRD.md` (falls vorhanden) und einen Blick in den bestehenden Code. Prüfe:
+- **Spec vorhanden:** vollständig lesen, dazu `GLOSSARY.md`, `docs/adr/`, `docs/stack.md` und einen Blick in den bestehenden Code. Prüfe:
   - Lassen sich die User Stories eindeutig prüfen?
-  - Gibt es Widersprüche in der Spec oder zum bestehenden Code, zu ADRs, zur PRD?
+  - Gibt es Widersprüche in der Spec oder zum bestehenden Code oder zu ADRs?
   - Passt es zum Stack in `docs/stack.md`, oder bräuchte es neue Dienste (Datenbank, Login, Bezahlung …), die dort nicht vorgesehen sind?
   - Fehlen Voraussetzungen (ein Feature, das die Spec braucht, ist noch nicht gebaut)?
 - Entscheidung:
@@ -87,7 +87,7 @@ Die Factory steuert den Bau in festen Schritten, jeder Schritt ist ein eigener A
 - **Umsetzung:** `/implement-spec` setzt die Tickets auf `factory/<nummer>` um und öffnet einen Entwurfs-PR. Bei Rückgabe aus der Abnahme, Änderungswunsch oder neuem Versuch stattdessen `/implement` mit den Befunden.
 - **Tests:** Abschluss mit `factory-verify`, PR-Text nach Skill `pr` und Meldung `built`.
 
-Die Factory meldet die Schritte `architecture`, `implementing` und `verifying` selbst. Du meldest nur `question`, `failed` und im Abschluss `built`.
+Die Factory meldet `architecture` und `implementing` selbst. Du meldest `done` am Ende von `/to-tickets`, `/implement-spec` und `/implement`, im Abschluss erst `verifying` und am Ende `built`. `question` und `failed` meldest du, wann immer sie nötig sind.
 
 **Ehrlich einschätzen:** Im PR-Text unter „Merge Danger“ offen sagen, was riskant ist und wo du unsicher bist.
 
@@ -102,7 +102,7 @@ Zwischenstände meldest du in dieser Phase nicht. Am Ende meldest du genau einma
 3. Starte die App (`.factory/setup.json` → `dev`) auf einem freien Port und teste **jedes Szenario selbst im Browser** (Playwright-Skript mit Node, Chromium ist installiert). Halte wichtige Zustände mit `factory-screenshot` fest.
    - **Die Ausgangslage stellst du selbst her.** Das gehört zum Test und ist keine Code-Änderung: in deiner lokalen Instanz als Admin anlegen, ändern, ausblenden oder löschen, Datensätze direkt in die lokale Datenbank schreiben, Attrappen und Beispieldaten der Vorschau nutzen. Statt die Uhr zu verstellen, legst du Daten mit passenden Zeitstempeln an (z. B. 23 und 25 Stunden alt für eine 24-Stunden-Grenze). Für Einzahl, leere Abschnitte und Grenzwerte erzeugst du genau diesen Zustand und siehst ihn dir an.
    - **Status, Weiterleitungen, Proxy und Header** prüfst du im gebauten Stand (Vorschau bzw. `.factory/setup.json` → `preview`), nicht nur im Dev-Server: Dort verhalten sie sich teils anders (sakis-tech#45, #170).
-   - Nur was sich so wirklich nicht herstellen lässt, prüfst du über die vorhandenen Tests. Solche Szenarien bekommen im Bericht ⚠️ statt ✅, mit Grund. Nenne sie auch in der Kurzmeldung. Die Tests des Entwicklers ersetzen den Blick im Browser nicht.
+   - Nur was sich so wirklich nicht herstellen lässt, prüfst du über die vorhandenen Tests. Fehlende Beispieldaten sind dafür kein Grund: Die legst du selbst an. Solche Szenarien bekommen im Bericht ⚠️ statt ✅ und den Satz, was du versucht hast und woran es scheiterte. Nenne sie auch in der Kurzmeldung. Die Tests des Entwicklers ersetzen den Blick im Browser nicht.
    - **Folgerunde** (nach Rückgabe oder Änderungswunsch, im Verlauf steht schon ein Abnahmebericht): Nimm den Commit aus dem letzten Abnahmebericht und sieh dir `git diff --stat <commit> HEAD` an. Stelle zuerst jeden Befund bzw. Änderungswunsch selbst im Browser nach. Teste dann jedes Szenario erneut, dessen Seiten, Daten oder Regeln der Diff berührt, auch über eingemergte Änderungen vom Standard-Branch. Szenarien, die in der Vorrunde bestanden haben und deren Code der Diff nicht berührt, übernimmst du ungeprüft. Im Bericht stehen sie als „✅ aus Runde <n> übernommen, Code unverändert“, zusammen mit der Diff-Zusammenfassung. Die volle Runde machst du, wenn der Diff gemeinsamen Code berührt (Datenbank-Schema, Layout, Anmeldung und Rechte, Vorschau-Daten), wenn du den Commit nicht findest oder im Zweifel. Bei sakis-tech#1 (Runde 2) hatte sich nur `vitest.config.ts` geändert, trotzdem wurden 40 von 42 Szenarien neu durchgespielt (1.385 s). Bei sakis-tech#145 (Runde 2) wurde gezielt geprüft (626 s).
 4. Prüfe zusätzlich kurz auf Offensichtliches: Konsolenfehler, kaputte Darstellung auf 375px, Eingaben, die die App zum Absturz bringen.
 5. Schreibe den **Abnahmebericht** in eine Datei: pro Szenario ✅ / ⚠️ / ❌ mit einem Satz Begründung, gefundene Probleme mit Schritten zum Nachstellen, Checks, Screenshots.
