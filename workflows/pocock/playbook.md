@@ -45,6 +45,7 @@ Deine Umgebung:
    - **Als Teil-Agent:** Lange Befehle (z. B. die ganze Test-Suite) laufen im Vordergrund mit ausreichender Zeitgrenze (Bash-Parameter `timeout` bis 600000 ms). Deine Schlussantwort kommt erst, wenn alles erledigt ist, und nennt das Ergebnis: Branch, Commits, Testergebnis (bestanden bzw. welche Tests scheitern). Schreibe nie „ich warte noch auf …“ als Schlussantwort.
    - **Als Haupt-Agent:** Ein Teil-Agent, der sein Ergebnis geliefert hat, ist beendet, auch wenn er schreibt, er warte noch. Was er abwarten wollte, ist abgebrochen. Prüfe dann selbst seinen Stand (Branch, Commits, `git status`, bei Zweifel die Tests) und mach weiter: Ticket übernehmen oder für den Rest einen neuen Teil-Agenten starten. Beende deinen Zug zum Warten nur, wenn wirklich noch ein Teil-Agent oder ein eigener Hintergrund-Befehl läuft. Sonst weckt dich niemand, und der Lauf steht bis zum Zeitlimit.
    - Gib diese Regel jedem Teil-Agenten im Auftrag mit.
+11. **Alles auf Deutsch.** Kommentare, PR-Text, Meldungen über `factory-report` und deine Schlussantwort schreibst du in einfachem Deutsch, auch wenn ein Skill oder ein Werkzeug englisch spricht. Der Mensch liest die Schlussantwort in der Zusammenfassung des Laufs.
 
 ## Phase „Prüfung"
 
