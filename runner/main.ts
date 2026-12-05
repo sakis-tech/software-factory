@@ -151,7 +151,9 @@ export function redact(text: string): string {
 
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
-type IssueState = { lostRetries?: number; shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string; pausedRun?: string };
+// seenUntil: Zeitstempel des neuesten Kommentars im letzten Auftrag an Prüfung oder Bau. Spätere Kommentare des Menschen
+// hat noch kein Agent bekommen, der danach handelt (Plan 2.1). Bleibt erhalten, wenn der übrige Zustand zurückgesetzt wird.
+type IssueState = { lostRetries?: number; shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string; pausedRun?: string; seenUntil?: string };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -159,6 +161,11 @@ function getState(cfg: Config, repo: string, n: number): IssueState {
 function setState(cfg: Config, repo: string, n: number, s: IssueState) {
   mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
   writeFileSync(stateFile(cfg, repo, n), JSON.stringify(s));
+}
+/** Zustand zurücksetzen, ohne zu vergessen, welche Kommentare schon in einem Auftrag standen. */
+function resetState(cfg: Config, repo: string, n: number) {
+  const { seenUntil } = getState(cfg, repo, n);
+  setState(cfg, repo, n, seenUntil === undefined ? {} : { seenUntil });
 }
 
 // ---------- GitHub ----------
@@ -210,6 +217,16 @@ export function humanCommentsSinceFactory(cfg: Config, issue: Issue): Comment[] 
   issue.comments.forEach((c, i) => { if (isFactoryComment(c)) last = i; });
   return issue.comments.slice(last + 1).filter((c) => !c.body.includes(MARK) && isTrusted(cfg, loginOf(c)));
 }
+
+/** Kommentare berechtigter Menschen, die nach dem letzten Auftrag an Prüfung oder Bau kamen (z. B. während eines Laufs).
+ *  Ohne seenUntil (Issue aus der Zeit vor dieser Regel) keine: Dann gilt nur humanCommentsSinceFactory. */
+export function unreadHumanComments(cfg: Config, issue: Issue, seenUntil?: string): Comment[] {
+  if (seenUntil === undefined) return [];
+  return issue.comments.filter((c) => !c.body.includes(MARK) && isTrusted(cfg, loginOf(c)) && c.createdAt > seenUntil);
+}
+
+/** Zeitstempel des neuesten Kommentars ("" ohne Kommentare): bis hierhin stand alles im Auftrag. */
+export const latestCommentAt = (issue: Issue) => issue.comments.reduce((m, c) => (c.createdAt > m ? c.createdAt : m), "");
 
 async function listOpenIssues(cfg: Config, repo: string): Promise<Issue[]> {
   const args = ["issue", "list", "-R", repo, "--label", cfg.label, "--state", "open", "--limit", "100", "--json"];
@@ -448,6 +465,13 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
     if (built?.ok === true && typeof built.sha === "string") writeJobFile(join(dir, "verify-build.json"), JSON.stringify(built, null, 2));
   }
   for (const f of ["status.json", "verify.json", "verify.md"]) rmSync(join(dir, f), { force: true });
+  // Plan 2.1: Hinweise, die der Mensch während eines Laufs geschrieben hat, bekommt der nächste Prüf- oder Bau-Auftrag
+  // ausdrücklich genannt. Die Abnahme handelt nicht nach ihnen, darum bleiben sie für den Bau danach „ungelesen“.
+  const unread = phase === "accept" ? [] : unreadHumanComments(cfg, issue, getState(cfg, repo, issue.number).seenUntil);
+  if (unread.length) {
+    const hint = `Neue Hinweise des Menschen seit dem letzten Auftrag (im Verlauf, Kommentar${unread.length > 1 ? "e" : ""} vom ${unread.map((c) => c.createdAt).join(", ")}). Sie sind verbindlich: Berücksichtige sie.`;
+    extra = extra ? `${extra}\n- ${hint}` : hint;
+  }
   writeJobFile(join(dir, "prompt.md"), buildPrompt(cfg, repo, issue, phase, mode, prUrl, extra));
 
   if (phase === "check" && !issue.comments.some((c) => isFactoryComment(c) && c.body.includes(`${MARK}claimed`))) {
@@ -479,6 +503,9 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
     "-v", `${dir}:/work`, ...scenarioMount,
     await imageFor(cfg, repo),
   ], { GH_TOKEN: ghToken });
+  // Erst nach dem Start festhalten: Scheitert der Start, bleiben die Hinweise für den nächsten Versuch ungelesen.
+  // Eine Abnahme, die auf einen Kommentar hin neu startet (Antwort, neuer Versuch), hat ihn verbraucht.
+  if (phase !== "accept" || mode !== "new") setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), seenUntil: latestCommentAt(issue) });
   log("job:started", { repo, issue: issue.number, phase, mode, container: name });
 }
 
@@ -765,7 +792,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   const errTail = redact(readJobFile(join(dir, "claude.err"), 1500) ?? "");
   const seconds = Math.max(0, Math.round((Date.parse(c.finishedAt) - Date.parse(c.startedAt)) / 1000));
   if (ended) {
-    setState(cfg, c.repo, c.issue, {});
+    resetState(cfg, c.repo, c.issue);
   } else if (hit) {
     const until = limitPauseUntil(hit);
     setLimitPause(cfg, until, hit.type);
@@ -986,9 +1013,7 @@ async function maybeImprove(cfg: Config, freeSlots: number) {
   const days = cfg.improve?.everyDays;
   const due = !!days && (!existsSync(lastRun) || Date.now() - statSync(lastRun).mtimeMs > days * 86400000);
   if (!existsSync(requested) && !due) return;
-  rmSync(requested, { force: true });
-  if (!cfg.factoryRepo) { log("improve:error", { error: "factoryRepo fehlt in der Config" }); return; }
-  writeFileSync(lastRun, new Date().toISOString());
+  if (!cfg.factoryRepo) { rmSync(requested, { force: true }); log("improve:error", { error: "factoryRepo fehlt in der Config" }); return; }
 
   const work = join(cfg.dataDir, "improve-work");
   const runs = join(cfg.dataDir, "runs");
@@ -1003,6 +1028,10 @@ async function maybeImprove(cfg: Config, freeSlots: number) {
     "-e", `REPO=${cfg.factoryRepo}`, "-e", `MODEL=${cfg.model}`, "-e", "GH_TOKEN", "-e", authVar,
     "-v", `${work}:/work`, "-v", `${runs}:/data/runs:ro`, "-v", `${metrics}:/data/metrics.jsonl:ro`,
     "--entrypoint", "/factory/improve.sh", cfg.image], { GH_TOKEN: ghToken });
+  // Plan 2.2: Anforderung erst nach dem Start löschen. Wirft oben ein Aufruf (GitHub oder Docker nicht erreichbar),
+  // bleibt sie liegen und der nächste Durchlauf versucht es erneut.
+  rmSync(requested, { force: true });
+  writeFileSync(lastRun, new Date().toISOString());
   log("improve:started", { repo: cfg.factoryRepo });
 }
 
@@ -1016,7 +1045,7 @@ async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean
   await syncBoard(cfg, issue.url, "failed");
   await comment(repo, issue.number, `failed:${lastFactoryMarker(issue)?.phase ?? "build"}`,
     `### ⚠️ Der Lauf ist wiederholt verloren gegangen\n\nDie Factory startet ihn nicht noch einmal automatisch, damit keine Endlosschleife entsteht.\n\n_Schreib einen Kommentar, dann versucht sie es erneut._`);
-  setState(cfg, repo, issue.number, {});
+  resetState(cfg, repo, issue.number);
   return false;
 }
 
@@ -1082,6 +1111,9 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     let lost = false;
     const marker = lastFactoryMarker(issue);
     const answered = humanCommentsSinceFactory(cfg, issue).length > 0;
+    // Plan 2.1: Ein Hinweis während des Laufs steht vor dem Abschluss-Kommentar der Factory und zählt sonst nicht.
+    // Nach einem Fehlschlag oder im Review löst er wie ein neuer Kommentar den nächsten Lauf aus.
+    const noted = answered || unreadHumanComments(cfg, issue, getState(cfg, repo, issue.number).seenUntil).length > 0;
     if (current === "new") phase = "check";
     else if (current === "checking") { phase = "check"; mode = "retry"; lost = true; }          // Prüf-Job verloren
     else if (current === "approved") phase = "build";
@@ -1094,14 +1126,14 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     else if (current === "accepting") { phase = "accept"; prUrl = (await findPr(repo, issue.number, "open"))?.url; }
     else if (answered && current === "question") { phase = (marker?.phase as Phase) ?? "check"; mode = "answer"; }
     else if (answered && current === "rejected") { phase = "check"; mode = "answer"; }
-    else if (answered && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
+    else if (noted && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
     else if (current === "paused") {                                                            // Limit-Pause vorbei → dort weitermachen
       const st = getState(cfg, repo, issue.number);
       phase = st.pausedPhase ?? (marker?.phase as Phase) ?? "build";
       mode = resumeMode(phase, st.pausedMode);
       if (phase === "build") prUrl = (await findPr(repo, issue.number, "open"))?.url;
     }
-    else if (answered && current === "review") {
+    else if (noted && current === "review") {
       prUrl = (await findPr(repo, issue.number, "open"))?.url;
       if (prUrl) { phase = "build"; mode = "change-request"; }
     }

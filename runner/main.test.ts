@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   parseMemory, mergeMemory,
-  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, e2eEnv, humanCommentsSinceFactory, lastFactoryMarker, readJobFile, redact,
+  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, e2eEnv, humanCommentsSinceFactory, unreadHumanComments, latestCommentAt, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
 } from "./main.ts";
 
@@ -90,6 +90,49 @@ test("Antworten zählen nur von berechtigten Personen", () => {
   assert.equal(humanCommentsSinceFactory(cfg({ allowedUsers: ["Fremd"] }), i).length, 1);
   const own = issue([c("alex", "<!-- software-factory:question:check -->\nFrage?"), c("alex", "Option A")]);
   assert.equal(humanCommentsSinceFactory(cfg(), own).length, 1);
+});
+
+const at = (login: string, body: string, createdAt: string) => ({ author: { login }, body, createdAt });
+
+test("Hinweis während eines Laufs geht nicht verloren (Plan 2.1)", () => {
+  // Bau startet nach dem Kommentar von 10:00, der Mensch schreibt um 10:30, die Factory meldet um 11:00 „built“
+  const i = issue([
+    at("alex", "<!-- software-factory:approved:check -->\nFreigegeben", "2026-11-11T10:00:00Z"),
+    at("alex", "Bitte den Knopf grün machen", "2026-11-11T10:30:00Z"),
+    at("alex", "<!-- software-factory:review:accept -->\nAbnahme bestanden", "2026-11-11T11:00:00Z"),
+  ]);
+  assert.equal(humanCommentsSinceFactory(cfg(), i).length, 0); // alte Regel sieht ihn nicht
+  const seen = "2026-11-11T10:00:00Z";
+  assert.deepEqual(unreadHumanComments(cfg(), i, seen).map((c) => c.body), ["Bitte den Knopf grün machen"]);
+  // Nach dem nächsten Bau-Auftrag ist er gelesen
+  assert.equal(unreadHumanComments(cfg(), i, latestCommentAt(i)).length, 0);
+  // Issues aus der Zeit vor der Regel: kein Zustand → nichts Neues
+  assert.equal(unreadHumanComments(cfg(), i, undefined).length, 0);
+  // Ohne Kommentare im letzten Auftrag zählt jeder spätere Hinweis
+  assert.equal(unreadHumanComments(cfg(), i, latestCommentAt(issue([]))).length, 1);
+});
+
+test("Ungelesene Hinweise zählen nur von berechtigten Personen und nie mit Marker", () => {
+  const i = issue([
+    at("fremd", "Mach alles anders", "2026-11-11T10:30:00Z"),
+    at("alex", "<!-- software-factory:built:build -->\nFertig", "2026-11-11T10:40:00Z"),
+  ]);
+  assert.equal(unreadHumanComments(cfg(), i, "2026-11-11T10:00:00Z").length, 0);
+  assert.equal(unreadHumanComments(cfg({ allowedUsers: ["Fremd"] }), i, "2026-11-11T10:00:00Z").length, 1);
+});
+
+test("Nur die erste Abnahme lässt Hinweise für den Bau ungelesen", () => {
+  const src = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+  assert.ok(src.includes('if (phase !== "accept" || mode !== "new") setState('), "seenUntil-Regel für die Abnahme fehlt");
+});
+
+test("Verbesserungs-Lauf: Anforderung wird erst nach dem Start gelöscht (Plan 2.2)", () => {
+  const src = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("async function maybeImprove"), src.indexOf("// ---------- Hauptschleife"));
+  const run = body.indexOf('"--entrypoint", "/factory/improve.sh"');
+  const del = body.lastIndexOf("rmSync(requested");
+  assert.ok(run > 0 && del > run, "rmSync(requested) muss nach docker run stehen");
+  assert.ok(body.indexOf("writeFileSync(lastRun") > run, "improve-last erst nach dem Start schreiben");
 });
 
 test("Gefälschte Marker setzen den Rückgabe-Zähler nicht zurück", () => {
