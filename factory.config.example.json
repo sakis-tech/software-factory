@@ -5,7 +5,7 @@
   "label": "factory",
   "maxParallel": 2,
   "model": "opus",
-  "workflow": "starter-kit",
+  "workflow": "pocock",
   "pollSeconds": 60,
   "jobTimeoutMinutes": 90,
   "containerMemory": "3g",
@@ -23,6 +23,7 @@
   },
   "factoryRepo": "AUTO",
   "improve": {
-    "everyDays": 0
+    "everyDays": 0,
+    "afterEachFeature": false
   }
 }

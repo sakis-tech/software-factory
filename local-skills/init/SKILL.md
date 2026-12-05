@@ -20,7 +20,7 @@ Interview the user until you reach a **complete shared understanding**:
 
 ## Before Starting
 1. Read `docs/briefing.md`. If it contains a real briefing, note what it already answers and ask **only the gaps**. Do not re-ask what the briefing says.
-2. Read `docs/PRD.md`, `docs/stack.md`, `features/INDEX.md`. If the PRD is already filled in (not the template): "Dieses Projekt ist schon initialisiert. Nutze `/write-spec` für das nächste Feature." → Stop.
+2. Read `docs/PRD.md`, `docs/stack.md`, `features/INDEX.md`. If the PRD is already filled in (not the template): "Dieses Projekt ist schon initialisiert. Nutze `/grill-with-docs` und danach `/to-spec` für das nächste Feature." → Stop.
 3. Write everything in the language of the briefing / the user (German by default).
 
 ## Interview Phase
@@ -46,7 +46,7 @@ Options: file/link from the user, a short description (colors, fonts, feel), or 
 ## Write the Documents (show each draft, save after approval)
 
 1. **`docs/PRD.md`**: Vision, Zielgruppe, Kernfunktionen (2–3 sentences, no feature table), Erfolgskriterien, Rahmenbedingungen (incl. `Datenschutz:` and `Hosting:` lines), Nicht-Ziele.
-2. **`docs/stack.md`**: fill every line of the template. Under **Stack-Packs** list the factory packs that apply (`nextjs`, `supabase`, … — only names that exist in the Software Factory repo under `workflows/starter-kit/stacks/`; if none fits, write "keine" and put the key conventions directly under **Konventionen**).
+2. **`docs/stack.md`**: fill every line of the template. Under **Stack-Packs** list the factory packs that apply (`nextjs`, `supabase`, … — only names that exist in the Software Factory repo under `stacks/`; if none fits, write "keine" and put the key conventions directly under **Konventionen**).
 3. **`docs/design-system.md`**
 4. **`features/INDEX.md`**: feature map. Each feature = one testable, deployable unit (Single Responsibility). Columns: ID (`PROJ-1` …), Feature, Status `Roadmap`, Ordner (empty for now). Under the table: **Bau-Reihenfolge** with priorities and dependencies (`P0: PROJ-1 → PROJ-2 · P1: PROJ-3 (braucht PROJ-2)`). Update "Nächste freie ID".
    - Project setup (installing the framework, creating a database project, environment variables) is **not a feature**. You do it in the next step.
@@ -85,7 +85,7 @@ After the documents are approved:
 - [ ] Backend checklist given to the user if there is a backend
 
 ## Handoff
-> "Projekt steht. Nächster Schritt: `/write-spec PROJ-1` für **[erstes Feature]**. Danach `/to-factory PROJ-1`."
+> "Projekt steht. Nächster Schritt: `/grill-with-docs` für **[erstes Feature]**, danach in derselben Sitzung `/to-spec`."
 
 ## Git Commit
 ```

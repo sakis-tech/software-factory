@@ -53,7 +53,7 @@ $RETRO_CMD Retrospektive für das gerade gemergte Feature #$1 "$2" in $REPO. Die
 Die Sitzungen, um die es geht, sind die Factory-Läufe dieses Features (nicht dieser Chat):
 - Protokolle je Lauf, inklusive Teil-Agenten: $DATA_DIR/archive/$key/*.jsonl (stream-json von claude -p; Teil-Agenten erkennst du an parent_tool_use_id). Fehlt das Archiv (ältere Features), nimm die übrigen Quellen.
 - Zusammenfassungen je Lauf: $DATA_DIR/runs/*__${key}__*.json (Ergebnis, Fehlertext, Dauer, Kosten-Gegenwert)
-- Zahlen: factory-measure (Mess-Werkzeug, liest nur Protokolle; factory-measure --help)
+- Zahlen: /usr/local/bin/factory-measure (Mess-Werkzeug, liest nur Protokolle; --help zeigt die Aufrufe)
 - Issue #$1 samt Kommentaren und Sub-Issues, der gemergte PR samt Abnahmebericht und Änderungswünschen (gh)
 Das Projekt ist der Arbeitsordner hier, die Factory liegt unter $FACTORY_DIR.
 

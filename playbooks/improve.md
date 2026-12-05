@@ -13,12 +13,12 @@ Niemand liest diesen Chat mit.
 
 ## Vorgehen
 
-1. **Zuerst die letzte Änderung beurteilen.** Lies die Notiz der letzten Handbuch-Änderung (`git log -- workflows/`, Zeile „Gegriffen heißt: …“) und prüfe sie mit Zahlen an den Läufen seither:
+1. **Zuerst die letzte Änderung beurteilen.** Lies die Notiz der letzten Handbuch-Änderung (`git log -- workflows/ stacks/`, Zeile „Gegriffen heißt: …“) und prüfe sie mit Zahlen an den Läufen seither:
    - gegriffen → bleibt
    - nicht gegriffen → zurücknehmen; im PR mit Empfehlung begründen
    - kam nicht vor → bleibt
 2. **Auswerten.** Wo hat ein Lauf Zeit oder Qualität verloren? Rückfragen, Rückgaben aus der Abnahme, Änderungswünsche nach dem Review, Fehlschläge, auffällig lange Phasen.
-3. **Ändern, nur nach einem echten Vorfall.** Ein belegter Vorfall in einem Lauf reicht. Schärfe die Anweisung, die schon dazu da ist, statt eine zweite danebenzustellen. Erlaubt sind nur Dateien unter `workflows/` und `playbooks/`.
+3. **Ändern, nur nach einem echten Vorfall.** Ein belegter Vorfall in einem Lauf reicht. Schärfe die Anweisung, die schon dazu da ist, statt eine zweite danebenzustellen. Erlaubt sind nur Dateien unter `workflows/`, `stacks/` und `playbooks/`.
 4. **Nichts gefunden ist ein gültiges Ergebnis.** Dann kein PR und kein Issue.
 5. **Pull Request** gegen den Standard-Branch, Titel `Verbesserung: <kurz>`. Je Änderung im PR-Text und in der Commit-Nachricht: Vorfall, Stelle im Protokoll (Issue, Lauf, Zeit), „Gegriffen heißt: …“ (woran die nächste Auswertung mit Zahlen erkennt, dass es wirkt).
 

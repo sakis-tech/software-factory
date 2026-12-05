@@ -9,13 +9,7 @@ log() { echo "[factory] $*"; }
 : "${REPO:?}" "${ISSUE:?}" "${BRANCH:?}"
 MODEL="${MODEL:-opus}"
 export PHASE="${PHASE:-build}"   # check = prüfen, build = entwickeln, accept = unabhängige Abnahme
-WORKFLOW="${WORKFLOW:-starter-kit}"
-
-# Workflow-Skills als Nutzer-Skills bereitstellen (landen nicht im Ziel-Repo)
-mkdir -p "$HOME/.claude/skills"
-if [ -d "/factory/workflows/$WORKFLOW/skills" ]; then
-  cp -r "/factory/workflows/$WORKFLOW/skills/." "$HOME/.claude/skills/"
-fi
+WORKFLOW="${WORKFLOW:-pocock}"
 
 gh auth setup-git >/dev/null
 GH_LOGIN=$(gh api user --jq .login)
@@ -99,9 +93,9 @@ fi
 export FACTORY_DEFAULT_BRANCH="$DEFAULT_BRANCH"
 MODE="${MODE:-new}"
 
-# Playbook: eigenes pro Workflow, sonst das allgemeine
+# Playbook des Workflows
 PLAYBOOK="/factory/workflows/$WORKFLOW/playbook.md"
-[ -f "$PLAYBOOK" ] || PLAYBOOK=/factory/playbook.md
+[ -f "$PLAYBOOK" ] || { log "Playbook fehlt: $PLAYBOOK (Workflow '$WORKFLOW' unbekannt)"; exit 1; }
 
 # Ein Claude-Code-Aufruf. Alle Aufrufe eines Laufs landen hintereinander in /work/claude.jsonl.
 # step.sh schließt den Aufruf, wenn der Agent den Schritt fertig gemeldet hat, Claude Code aber wegen Hintergrund-Arbeit nicht endet.
@@ -112,6 +106,7 @@ run_claude() {
   /factory/step.sh claude -p \
     --append-system-prompt-file "$PLAYBOOK" \
     --add-dir "/factory/workflows" \
+    --add-dir "/factory/stacks" \
     --model "$MODEL" \
     --dangerously-skip-permissions \
     --output-format stream-json --verbose \
