@@ -31,9 +31,9 @@ Deine Umgebung:
      echo "![<unterschrift>](https://github.com/$REPO/blob/factory-assets/$P?raw=true)"
      ```
      Gibt es den Branch `factory-assets` noch nicht, mach vorher einmal `factory-screenshot` von einer öffentlichen Seite. Das legt ihn an.
-7. **Nur aufräumen, was du gestartet hast.** Dev-Server auf freiem Port starten, PID merken, vor dem Ende stoppen.
+7. **Nur aufräumen, was du gestartet hast.** Dev-Server startest du auf freiem Port als eigene Prozessgruppe (`setsid <dev-Befehl> > <log> 2>&1 < /dev/null & pg=$!`) und stoppst ihn vor dem nächsten Start und vor dem Ende mit `kill -- -$pg`, weil `kill $!` nur die Hülle (`sh`, `npm`) trifft und der Server weiterläuft; ein neuer Start im selben Ordner scheitert dann.
    - **Prozesse nie per Muster beenden** (`pkill -f`, `killall`, `kill $(pgrep -f …)`, Schleifen über `pgrep -f`), weil ein Muster auch dich selbst oder einen anderen Agenten trifft und der ganze Lauf abbricht. Beende per PID aus `$!` oder mit `timeout` vor dem Befehl.
-   - Liegengebliebenes in einem Worktree (Dev-Server, Testläufe eines Teil-Agenten) beendest du mit `factory-cleanup <worktree>`. Das trifft nur Prozesse in diesem Ordner, nie dich selbst.
+   - Liegengebliebenes in einem Worktree (Dev-Server, Testläufe eines Teil-Agenten) beendest du mit `factory-cleanup <worktree>`. Das trifft nur Prozesse in diesem Ordner, nie dich selbst. Den Repo-Ordner selbst lehnt es ab: Dort stoppst du per Gruppe.
    - Freien Speicher misst du mit `factory-mem`. `free` zeigt im Container den ganzen Host und täuscht.
 8. **Technisch festgefahren heißt `failed`:** drei Fix-Runden am selben Fehler, kaputte Toolchain, Sackgasse → `factory-report failed "<Grund>"` und beenden.
 9. **Hintergrund-Arbeit sauber beenden.** `claude -p` endet erst, wenn im Hintergrund nichts mehr läuft.
