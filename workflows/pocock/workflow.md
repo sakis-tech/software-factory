@@ -26,4 +26,4 @@ Baut auf den Skills aus [mattpocock/skills](https://github.com/mattpocock/skills
 - **Abnahme** (eigener Lauf, neuer Agent): Spec-Issue, Akzeptanzkriterien der Tickets und Testszenarien im Browser prüfen. Bestanden → **Review**, sonst zurück in den Bau (max. 2 Runden, danach Review mit „Abnahme nicht bestanden“).
 - **Rückgabe, Änderungswunsch, erneuter Versuch:** `/implement` mit den Befunden auf demselben Branch, dann wieder Abschluss.
 
-Stack-Regeln: `/factory/workflows/starter-kit/stacks/<name>.md` (laut `docs/stack.md`).
+Stack-Regeln: `/factory/stacks/<name>.md` (laut `docs/stack.md`). Regeln für Teil-Agenten: `/factory/workflows/pocock/helfer.md`.
