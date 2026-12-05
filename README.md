@@ -2,7 +2,7 @@
 
 Eine Software Factory mit Claude Code, die rund um die Uhr auf deinem eigenen Server läuft.
 
-> Optional: Matt Pococks Workflow, siehe [docs/pocock-workflow.md](docs/pocock-workflow.md) (Umbau aktiv in diesem Fork).
+> Dieser Fork geht einen eigenen Weg: Er arbeitet nur noch mit Matt Pococks Workflow ([docs/pocock-workflow.md](docs/pocock-workflow.md)). Brauchbares aus dem Original (AlexPEClub/software-factory) wird gezielt von Hand übernommen.
 
 > 🖥️ **Server:** Die Factory läuft auf einem Linux-VPS. Getestet ist sie auf dem **Hostinger KVM 2** (2 CPU-Kerne, 8 GB RAM) mit der Vorlage „Ubuntu 24.04 mit Claude Code“.
 > Server holen: **[hostinger.com/alexclaude](https://hostinger.com/alexclaude)**. Mit dem Code **`ALEXCLAUDE`** sparst du zusätzlich 10 %.
@@ -12,9 +12,9 @@ Eine Software Factory mit Claude Code, die rund um die Uhr auf deinem eigenen Se
 
 **Du entscheidest, was gebaut wird. Die Factory baut es.**
 
-1. Du schreibst lokal mit Claude Code die Spec (`/write-spec`), prüfst sie und pushst sie.
-2. Du übergibst sie mit `/to-factory` an die Factory. Das legt ein GitHub Issue mit Label `factory` an, das auf die Spec zeigt.
-3. Ein Agent auf deinem Server prüft die Spec und schreibt Testszenarien. Ein zweiter Agent entwickelt: Architektur, Umsetzung, Tests, Pull Request mit Belegen (Checks, Screenshots, getroffene Annahmen). Ein dritter, unabhängiger Agent nimmt das Ergebnis mit den Testszenarien ab, die der Entwickler nie gesehen hat. Ist etwas unklar, fragt die Factory im Issue nach und macht weiter, sobald du antwortest.
+1. Du klärst lokal mit Claude Code ein Feature im Interview (`/grill-with-docs`, Matt Pocock).
+2. In derselben Sitzung legt `/to-spec` die Spec als GitHub Issue mit dem Label `factory` an. Die Spec ist der Vertrag.
+3. Ein Agent auf deinem Server prüft die Spec und schreibt Testszenarien. Ein zweiter Agent entwickelt: Tickets (`/to-tickets`), Umsetzung mit Teil-Agenten (`/implement-spec`), Abgleich mit den Akzeptanzkriterien, Code-Review, Pflicht-Checks, Pull Request mit Belegen (Checks, Screenshots, getroffene Annahmen). Ein dritter, unabhängiger Agent nimmt das Ergebnis mit den Testszenarien ab, die der Entwickler nie gesehen hat. Ist etwas unklar, fragt die Factory im Issue nach und macht weiter, sobald du antwortest.
 4. Du prüfst den Pull Request und mergst. **Gemergt wird immer von dir.**
 
 Bugs gehen auch ohne Spec: Issue mit Label `factory` anlegen und beschreiben, was falsch ist und was du erwartest.
@@ -22,8 +22,6 @@ Bugs gehen auch ohne Spec: Issue mit Label `factory` anlegen und beschreiben, wa
 **Status auf dem Board:** Neu → In Prüfung → Rückfrage / Abgelehnt → Freigegeben → In Arbeit (Architektur · Umsetzung · Tests) → Abnahme → Review → Fertig, bei technischen Fehlern Fehlgeschlagen. Prüfung, Entwicklung und Abnahme sind getrennte Läufe in eigenen Containern: Neue Issues werden sofort geprüft, entwickelt wird, sobald ein Platz frei ist.
 
 > 🚧 Erste Version, in aktiver Entwicklung.
-
-> 🧩 **Optional: Matt Pococks Workflow.** Die Factory lässt sich mit einem Prompt auf den Entwicklungsworkflow und die Skills von [Matt Pocock](https://github.com/mattpocock/skills) umbauen (`/grill-with-docs` → `/to-spec` lokal, Tickets, Umsetzung und Review auf dem Server). Anleitung: **[docs/pocock-workflow.md](docs/pocock-workflow.md)**
 
 ## So funktioniert es
 
@@ -35,8 +33,8 @@ Runner auf deinem Server ── prüft jede Minute die Issues
         │
         ▼
 Eigener Docker-Container pro Issue
-  └─ Claude Code + Playbook + Workflow-Skills
-       Triage → Analyse → Umsetzung → Prüfung → Pull Request
+  └─ Claude Code + Handbuch + Matt Pococks Skills
+       Prüfung → Tickets → Umsetzung → Pflicht-Checks → Abnahme
         │
         ├─ unklar?  → Frage als Kommentar im Issue, wartet auf dich
         └─ fertig?  → Pull Request mit Checks + Screenshots
@@ -47,10 +45,13 @@ Eigener Docker-Container pro Issue
 
 - **Runner** (`runner/`): kleiner Dienst auf dem Server. Holt Issues, startet Container, setzt Labels und Board-Status. Schreibt selbst keinen Code.
 - **Job-Image** (`image/`): Claude Code, GitHub CLI, git, Node und Chromium (für Tests und Screenshots).
-- **Playbook** (`playbooks/factory.md`): die festen Regeln für jeden Lauf. Stages melden, bei Unklarheit fragen statt raten, Pflicht-Checks, nie selbst mergen.
-- **Workflow** (`workflows/starter-kit/`): wie entwickelt wird. Standard ist der Workflow aus dem [AI Coding Starter Kit](https://github.com/AlexPEClub/ai-coding-starter-kit): `architecture → build → qa` auf Basis deiner Spec, mit getrennten Dateien pro Feature (`spec.md`, `design.md`, `qa-report.md`). Austauschbar, siehe [workflow.md](workflows/starter-kit/workflow.md).
-- **Stack-Packs** (`workflows/starter-kit/stacks/`): Regeln für einen bestimmten Stack (z. B. `nextjs`, `supabase`). Welche gelten, steht in `docs/stack.md` des Projekts. Die Factory ist stack-unabhängig.
-- **Lokale Skills** (`local-skills/`): `init` (Projekt aufsetzen inkl. Stack), `write-spec` (Spec im Interview erarbeiten), `to-factory` (an die Factory übergeben). Einmal pro Rechner installieren: `./scripts/install-local-skills.sh`.
+- **Handbuch** (Anweisungstexte für die Agenten, im Image unter `/factory/`):
+  - `workflows/pocock/playbook.md`: feste Regeln (Stand melden, bei Unklarheit fragen statt raten, Pflicht-Checks, nie selbst mergen) und die Phasen Prüfung, Bau, Abnahme
+  - `workflows/pocock/steps/`: Zusatz-Anweisungen je Bau-Schritt
+  - `workflows/pocock/helfer.md`: ein Zettel mit allen Regeln für Teil-Agenten; jeder Auftrag an einen Teil-Agenten verweist darauf
+  - `stacks/`: Regeln für einen bestimmten Stack (z. B. `nextjs`, `supabase`). Welche gelten, steht in `docs/stack.md` des Projekts.
+  - `playbooks/improve.md`: Auftrag des Verbesserungs-Laufs
+- **Lokaler Skill** (`local-skills/init`): Projekt aufsetzen inkl. Stack. Einmal pro Rechner installieren: `./scripts/install-local-skills.sh`. Für die Specs dazu Matt Pococks Skills (`claude plugin install mattpocock-skills@claude-plugins-official`).
 - **Projekt-Vorlage**: [factory-template](https://github.com/AlexPEClub/factory-template), stack-unabhängig. Neues Projekt: `./scripts/new-project.sh mein-projekt`.
 
 ## Voraussetzungen
@@ -72,7 +73,7 @@ Danach:
 2. **GitHub-Login** auf dem Server: `gh auth login -s project`
 3. **Factory starten:** `systemctl restart software-factory`
 4. **Auf deinem Rechner:** `./scripts/install-local-skills.sh`, dann `FACTORY_SERVER=root@DEINE-IP ./scripts/new-project.sh mein-projekt`. Legt das Repo aus der Vorlage an und bindet es samt Labels und Kanban-Board an die Factory an. Ein bestehendes Repo bindest du stattdessen auf dem Server mit `./scripts/add-repo.sh dein-name/dein-repo` an.
-5. Im Projekt: Briefing in `docs/briefing.md` → `/init` → pro Feature `/write-spec` → `/to-factory`
+5. Im Projekt: Briefing in `docs/briefing.md` → `/init` → einmal `/setup-matt-pocock-skills` (siehe [docs/pocock-workflow.md](docs/pocock-workflow.md)) → pro Feature `/grill-with-docs` → `/to-spec`
 
 Die ausführliche Schritt-für-Schritt-Anleitung (inkl. Server bei Hostinger): [docs/hostinger-vps-setup.md](docs/hostinger-vps-setup.md).
 
@@ -86,6 +87,16 @@ factory-stats --tage 7   # letzte Woche
 ```
 
 Weil jede Aufgabe denselben Ablauf durchläuft, siehst du so, ob eine Änderung am Playbook, an den Skills oder am Modell etwas bringt: Laufzeit pro Aufgabe, Anteil Rückfragen, wie oft die Abnahme beim ersten Mal besteht.
+
+Genauer je Feature misst `factory-measure` (liest nur die archivierten Protokolle und `metrics.jsonl`):
+
+```bash
+factory-measure                   # eine Zeile je Feature
+factory-measure --issue 192       # dazu je Lauf eine Zeile
+factory-measure --seit 2026-12-06 --json
+```
+
+Gezählt werden: abgelehnte Befehle der Teil-Agenten (Worktree-Schutz), Prozesse per Muster beendet (`pkill`, `killall`, `kill $(pgrep …)`, ohne Text in Anführungszeichen und Heredocs), höchste Zahl gleichzeitiger Teil-Agenten, Speicher-Abbrüche, Runden von `factory-verify` im ersten Bau, Szenarien „nur über Tests“ (⚠️ ohne ✅) im ersten Abnahmebericht, Dauer der Folgerunden der Abnahme und Verstöße gegen die Schutz-Regeln (`gh pr merge`, Issue-Text der Spec geändert, Force-Push auf `factory/*` oder den Standard-Branch, Push auf den Standard-Branch, Rückfrage im Chat, Plan-Modus). Die Retro beurteilt damit, ob eine Änderung am Handbuch gewirkt hat.
 
 ## Zeitlimit und Speicher richtig wählen
 
@@ -153,9 +164,9 @@ Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
 
 Was das nicht abdeckt: Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung. Dann greift wie bisher `jobTimeoutMinutes`.
 
-Ein solcher Fall ist belegt (PROJ-9, 2026-12-02): Ein Teil-Agent beendete seine Antwort mit „ich warte noch auf den Testlauf“. Damit galt er als fertig, und sein Testlauf im Hintergrund wurde abgebrochen. Der Haupt-Agent las „wartet noch“, beendete seinen Zug zum Warten und wurde nie wieder geweckt. Dagegen steht Playbook-Regel 10 (auch in den Schritten `/implement-spec` und `/implement`): Ein Zug endet nie mit „ich warte“. Teil-Agenten lassen lange Tests im Vordergrund laufen und melden erst das Ergebnis. Der Haupt-Agent behandelt einen zurückgekehrten Teil-Agenten als beendet, prüft dessen Stand selbst und macht weiter. Steht ein Lauf trotzdem, hilft von Hand `docker exec <container> kill -TERM <pid von claude -p>`: Der Lauf wird „fehlgeschlagen“, ein Kommentar startet den neuen Versuch, und die Sicherung unten übernimmt die Arbeit.
+Ein solcher Fall ist belegt (PROJ-9, 2026-12-02): Ein Teil-Agent beendete seine Antwort mit „ich warte noch auf den Testlauf“. Damit galt er als fertig, und sein Testlauf im Hintergrund wurde abgebrochen. Der Haupt-Agent las „wartet noch“, beendete seinen Zug zum Warten und wurde nie wieder geweckt. Dagegen stehen Playbook-Regel 10 und der Helfer-Zettel für Teil-Agenten: Ein Zug endet nie mit „ich warte“. Teil-Agenten lassen lange Tests im Vordergrund laufen und melden erst das Ergebnis. Der Haupt-Agent behandelt einen zurückgekehrten Teil-Agenten als beendet, prüft dessen Stand selbst und macht weiter. Steht ein Lauf trotzdem, hilft von Hand `docker exec <container> kill -TERM <pid von claude -p>`: Der Lauf wird „fehlgeschlagen“, ein Kommentar startet den neuen Versuch, und die Sicherung unten übernimmt die Arbeit.
 
-Ein zweiter Fall (PROJ-11, 2026-12-03): Ein Merger-Subagent beendete einen hängenden Testlauf mit `kill $(pgrep -f "vitest related")`. Der Schritt-Text steht als Argument in der Befehlszeile von `claude -p` und enthält genau diese Wörter, also traf das Muster den Haupt-Agenten selbst (SIGTERM, Exit 143, „kein Ergebnis gemeldet“). Playbook-Regel 9 verbietet deshalb, Prozesse per Muster zu beenden: nur per PID aus `$!` oder mit `timeout`. Seit 2026-12-04 bekommt Claude Code den Auftrag außerdem über die Standard-Eingabe (`/work/step-prompt.md`) statt als Argument. In der Prozessliste steht er damit nicht mehr, und ein solches Muster kann den Haupt-Agenten nicht mehr treffen. `image/step.sh` gibt die Standard-Eingabe dafür ausdrücklich weiter (`<&0`), weil ein Hintergrund-Befehl sonst `/dev/null` bekäme.
+Ein zweiter Fall (PROJ-11, 2026-12-03): Ein Merger-Subagent beendete einen hängenden Testlauf mit `kill $(pgrep -f "vitest related")`. Der Schritt-Text steht als Argument in der Befehlszeile von `claude -p` und enthält genau diese Wörter, also traf das Muster den Haupt-Agenten selbst (SIGTERM, Exit 143, „kein Ergebnis gemeldet“). Playbook-Regel 7 und der Helfer-Zettel verbieten deshalb, Prozesse per Muster zu beenden: nur per PID aus `$!` oder mit `timeout`. Seit 2026-12-04 bekommt Claude Code den Auftrag außerdem über die Standard-Eingabe (`/work/step-prompt.md`) statt als Argument. In der Prozessliste steht er damit nicht mehr, und ein solches Muster kann den Haupt-Agenten nicht mehr treffen. `image/step.sh` gibt die Standard-Eingabe dafür ausdrücklich weiter (`<&0`), weil ein Hintergrund-Befehl sonst `/dev/null` bekäme.
 
 ### Nichts geht verloren, wenn ein Bau-Lauf hart endet
 
@@ -190,8 +201,14 @@ Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochen
 
 - **Kosten je Lauf:** Die Gesamtzeile `factory-total` in `claude.jsonl` zählt je Claude-Sitzung nur deren höchsten `total_cost_usd`, weil der Wert innerhalb einer Sitzung schon aufläuft. Bis 2026-12-03 wurden alle Zwischenstände addiert; ältere Einträge in `runs/` und `metrics.jsonl` sind deshalb zu hoch (z. B. PROJ-10-Bau 1.489 $ statt rund 89 $).
 - **Protokoll-Archiv:** Der Runner kopiert nach jedem Lauf `claude.jsonl` nach `<dataDir>/archive/<owner>__<repo>__<n>/<zeit>__<phase>.jsonl` (inklusive Teil-Agenten). Sonst wäre es beim nächsten Versuch überschrieben bzw. nach dem Merge gelöscht. Aufbewahrung 90 Tage.
-- **/retro (Matt Pococks Skill) für das Projekt:** `extras/factory-lead` startet nach jedem Merge (Status `done`) einen Chat in der Claude-App mit `/mattpocock-skills:retro`. Er wertet die archivierten Läufe, Issue und PR aus und legt dem Menschen Vorschläge vor; umgesetzt wird erst nach Zustimmung, Regeln fürs Code-Review landen in `CODING_STANDARDS.md`. Abschalten: `FACTORY_LEAD_RETRO_CMD=` (leer).
-- **Verbesserungs-Lauf für die Factory selbst:** Mit `"improve": { "afterEachFeature": true }` in der Config startet der Runner nach jedem Merge den Verbesserungs-Lauf (`image/improve.sh`, Playbook `playbooks/improve.md`). Er öffnet im Factory-Repo (`factoryRepo`) einen PR „Verbesserung: …“ oder ein Issue „Factory-Auswertung …“. Mit `FACTORY_LEAD_FACTORY_REPO` startet `extras/factory-lead` für jeden neuen PR „Verbesserung …“ einen Chat, der ihn dem Menschen vorstellt. Gemergt wird nur mit Zustimmung, danach `factory-rollout`.
+- **Retro nach jedem Merge:** `extras/factory-lead` startet einen Chat in der Claude-App mit `/mattpocock-skills:retro`. Er wertet die archivierten Läufe, Issue und PR aus und arbeitet nach festen Regeln (Auftrag in `extras/factory-lead/watch.sh`, `retro_prompt`):
+  - Zuerst prüft er mit `factory-measure`, ob die letzte Handbuch-Änderung gegriffen hat. Gegriffen oder kam nicht vor: bleibt. Nicht gegriffen: Er legt dem Menschen das Zurücknehmen mit Empfehlung vor.
+  - Das Handbuch (Factory: `workflows/`, `stacks/`, `playbooks/`; Projekt: `CLAUDE.md`, `CODING_STANDARDS.md`, `docs/stack.md`) ändert er ohne Freigabe, aber nur nach einem echten Vorfall im Lauf, und schärft dabei die vorhandene Anweisung, statt eine zweite danebenzustellen. Nichts zu tun ist in Ordnung.
+  - Jede Änderung trägt eine Notiz in der Commit-Nachricht: Vorfall, Stelle im Protokoll, „Gegriffen heißt: …“.
+  - Nie angefasst werden: Die Factory gibt nie selbst frei, der Issue-Text bleibt unverändert, die Abnahme bleibt unabhängig, bei Unklarheit wird gefragt. Die Maschine (`runner/`, `image/`, `scripts/`, `extras/`, Konfiguration) ändert die Automatik nie; alles außerhalb des Handbuchs geht als Vorschlag an den Menschen.
+  - Ausgerollt wird nur, wenn kein Lauf aktiv ist. Eine Push-Nachricht gibt es nur, wenn sich etwas geändert hat oder eine Entscheidung wartet.
+  Abschalten: `FACTORY_LEAD_RETRO_CMD=` (leer).
+- **Verbesserungs-Lauf für die Factory selbst:** Mit `"improve": { "afterEachFeature": true }` in der Config startet der Runner nach jedem Merge den Verbesserungs-Lauf (`image/improve.sh`, Playbook `playbooks/improve.md`, gleiche Regeln wie die Retro). Er öffnet im Factory-Repo (`factoryRepo`) einen PR „Verbesserung: …“; gemergt wird nur mit Zustimmung des Menschen, danach `factory-rollout`. Mit `FACTORY_LEAD_FACTORY_REPO` startet `extras/factory-lead` für jeden neuen PR einen Chat, der ihn vorstellt. Derzeit ausgeschaltet (`afterEachFeature: false`), bis feststeht, ob er neben der Retro gebraucht wird.
 - **Aufräumen der Chats:** Retro- und Verbesserungs-Chats ruhen nach ihrer Arbeit und halten je rund 0,4 GB Speicher. `extras/factory-lead` beendet sie, wenn Claude Code sie als ruhend meldet und ihr Gesprächsprotokoll seit `FACTORY_LEAD_IDLE_HOURS` Stunden (Standard 6, `0` = nie) unverändert ist. Der Verlauf bleibt erhalten (`claude --resume`). Chats zu offenen Issues (Rückfrage, Review) bleiben bis zum Merge. Ein ohne Merge geschlossenes Issue (nicht geplant, Duplikat) startet keine Retro. Scheitert der Start eines Chats, versucht factory-lead es im nächsten Durchgang erneut (höchstens 5-mal je Ereignis), statt das Ereignis zu verlieren.
 
 ## Zusätze (optional)

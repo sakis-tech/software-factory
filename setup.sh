@@ -60,9 +60,11 @@ say "Job-Image bauen (dauert beim ersten Mal ein paar Minuten)"
 docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null
 echo "  ✓ software-factory-job:latest"
 
-say "Befehl factory-stats einrichten"
-printf '#!/bin/sh\nexec /root/.bun/bin/bun %s/scripts/factory-stats.ts "$@"\n' "$FACTORY_DIR" > /usr/local/bin/factory-stats
-chmod +x /usr/local/bin/factory-stats
+say "Befehle factory-stats und factory-measure einrichten"
+for t in stats measure; do
+  printf '#!/bin/sh\nexec /root/.bun/bin/bun %s/scripts/factory-%s.ts "$@"\n' "$FACTORY_DIR" "$t" > /usr/local/bin/factory-$t
+  chmod +x /usr/local/bin/factory-$t
+done
 cat > /usr/local/bin/factory-improve <<'EOT'
 #!/bin/sh
 # Verbesserungs-Lauf anstoßen: Der Runner startet ihn beim nächsten Durchlauf (innerhalb einer Minute).
