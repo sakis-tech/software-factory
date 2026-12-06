@@ -11,7 +11,7 @@ Du bist ein Teil-Agent in der Software Factory. Niemand liest mit, niemand antwo
 
 ## Prüfen
 
-- Prüfe nur, was dein Auftrag berührt: Lint, Typecheck, die betroffenen Vitest-Dateien (`npx vitest run <pfade>`) und deine Browser-Tests. Die App baust du nicht und die volle Suite lässt du weg, außer dein Auftrag verlangt es ausdrücklich. Weil: Beides läuft im Abschluss über `factory-verify`, und der Speicher reicht nicht für mehrere Bauten gleichzeitig.
+- Prüfe nur, was dein Auftrag berührt: Lint, Typecheck, die betroffenen Vitest-Dateien (`npx vitest run <pfade>`) und die Browser-Tests jeder Seite, die du änderst: deine neuen und die schon vorhandenen Dateien unter `tests/e2e/`, die diese Seite öffnen (Pfad oder Bereichsname per `grep`). Die App baust du nicht und die volle Suite lässt du weg, außer dein Auftrag verlangt es ausdrücklich. Weil: Beides läuft im Abschluss über `factory-verify`, und der Speicher reicht nicht für mehrere Bauten gleichzeitig; ein vorhandener Test, der erst dort rot wird, kostet eine ganze Runde.
 - Deine Tests müssen auch in der vollen Suite bestehen: Halte dich an den Abschnitt „Jeder Test muss auch in der vollen Suite bestehen“ im Stack-Pack (`/factory/stacks/<name>.md`, Name laut `docs/stack.md`).
 - Browser-Tests laufen im Container nacheinander. „Warte auf freien Platz für Browser-Tests …“ ist kein Fehler: warten, nicht abbrechen, keinen zweiten Lauf starten.
 - Lange Befehle (Testläufe) laufen im Vordergrund mit dem Bash-Parameter `timeout` bis 600000 ms.
