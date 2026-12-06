@@ -20,7 +20,12 @@ DATA_DIR="${FACTORY_DATA_DIR:-/var/lib/software-factory}"
 # Retro- und Verbesserungs-Chats beenden, wenn sie so viele Stunden ruhen (Plan 3.4/1.2: jeder hält ~0,4 GB Speicher).
 # Der Gesprächsverlauf bleibt erhalten (claude --resume). 0 = nie beenden.
 IDLE_HOURS="${FACTORY_LEAD_IDLE_HOURS:-6}"
-mkdir -p "$STATE_DIR/stage" "$STATE_DIR/sessions" "$STATE_DIR/improve-prs"
+# Live-Update nach dem Merge: Datei im Projekt, die beschreibt, wie ein Update eingespielt wird (z. B. docs/betrieb.md).
+# Gesetzt: Der Retro-Chat erinnert ans Einspielen und bleibt offen, bis der Mensch "Update eingespielt" schreibt.
+# Leer = aus.
+LIVE_UPDATE_DOC="${FACTORY_LEAD_LIVE_UPDATE_DOC:-}"
+LIVE_DIR="$STATE_DIR/live-pending"
+mkdir -p "$STATE_DIR/stage" "$STATE_DIR/sessions" "$STATE_DIR/improve-prs" "$LIVE_DIR"
 log() { echo "$(date -Is) $*"; }
 
 preview_hint() {
@@ -45,10 +50,26 @@ Nach einem Merge: Schlag dem Nutzer das nächste Feature aus der Bau-Reihenfolge
 EOF
 }
 
+live_update_block() { # Hinweis aufs Live-Update für den Retro-Chat; leer, wenn aus oder nichts offen
+  [ -n "$LIVE_UPDATE_DOC" ] || return 0
+  local open; open=$(cd "$LIVE_DIR" && for n in *; do [ -f "$n" ] && echo "#$n $(cat "$n")"; done)
+  [ -n "$open" ] || return 0
+  cat <<EOF
+ZUERST, vor der Retro: Live-Update. Diese gemergten Features sind noch nicht auf dem Live-Server:
+$open
+Sag dem Nutzer als Erstes in diesem Chat in einfachem Deutsch, was er tun soll: die Schritte aus $LIVE_UPDATE_DOC (Abschnitt Update), dazu, was er nach dem Update auf der Live-Seite prüfen soll (aus den Issues oben, je Feature ein bis zwei Punkte). Ein Update spielt immer den neuesten Stand ein, also alle oben genannten Features auf einmal. Schließ mit dem Satz: Wenn das Update eingespielt und geprüft ist, tippe hier „Update eingespielt“. Danach machst du die Retro.
+Schreibt der Nutzer „Update eingespielt“ (oder sinngemäß), lösche alle Dateien in $LIVE_DIR (rm -f $LIVE_DIR/*) und bestätige ihm kurz, dass der Chat danach automatisch archiviert wird. Meldet er dabei einen Fehler, lösch nichts, sondern hilf ihm erst.
+Solange die Dateien da sind, wird dieser Chat nicht automatisch beendet. Steht die Bestätigung bei deiner Schluss-Zusammenfassung noch aus, wiederhole dort die Bitte, nach dem Update „Update eingespielt“ zu tippen, und nimm sie in die Push-Benachrichtigung auf.
+
+EOF
+}
+
 retro_prompt() { # $1 Issue-Nr, $2 Titel
   local key="${REPO//\//__}__$1"
   cat <<EOF
 $RETRO_CMD Retrospektive für das gerade gemergte Feature #$1 "$2" in $REPO. Dieser Chat wurde nach dem Merge automatisch vom Factory-Wächter gestartet.
+
+$(live_update_block)
 
 Die Sitzungen, um die es geht, sind die Factory-Läufe dieses Features (nicht dieser Chat):
 - Protokolle je Lauf, inklusive Teil-Agenten: $DATA_DIR/archive/$key/*.jsonl (stream-json von claude -p; Teil-Agenten erkennst du an parent_tool_use_id). Fehlt das Archiv (ältere Features), nimm die übrigen Quellen.
@@ -129,6 +150,8 @@ reap_idle() {
       if [ -z "$entry" ]; then sed -i "/^$id\$/d" "$f"; continue; fi  # läuft schon nicht mehr
       status=$(echo "$entry" | jq -r '.status // ""')
       [ "$status" = "busy" ] && continue
+      # Live-Update noch nicht bestätigt: Retro-Chat bleibt offen (siehe LIVE_UPDATE_DOC)
+      if [ -n "$LIVE_UPDATE_DOC" ] && [ -n "$(ls -A "$LIVE_DIR" 2>/dev/null)" ] && [[ "$(basename "$f")" == retro-* ]]; then continue; fi
       sid=$(echo "$entry" | jq -r '.sessionId // ""'); cwd=$(echo "$entry" | jq -r '.cwd // ""')
       jsonl="${HOME:-/root}/.claude/projects/$(echo "$cwd" | sed 's#[/.]#-#g')/$sid.jsonl"
       [ -f "$jsonl" ] || continue
@@ -171,6 +194,7 @@ while true; do
       # paused (Limit-Pause) bewusst still: der Runner macht von selbst weiter, ein Chat würde selbst am Limit scheitern
       done)
         archive "$nr"
+        [ -n "$LIVE_UPDATE_DOC" ] && printf '%s\n' "$title" > "$LIVE_DIR/$nr"
         if [ -n "$RETRO_CMD" ]; then
           start_chat "retro-$nr" "#$nr retro: ${title:0:40}" "$(retro_prompt "$nr" "$title")" || retry_later "$f" "$old" "issue=$nr retro"
         fi ;;
