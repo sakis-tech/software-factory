@@ -55,11 +55,11 @@ live_update_block() { # Hinweis aufs Live-Update für den Retro-Chat; leer, wenn
   local open; open=$(cd "$LIVE_DIR" && for n in *; do [ -f "$n" ] && echo "#$n $(cat "$n")"; done)
   [ -n "$open" ] || return 0
   cat <<EOF
-ZUERST, vor der Retro: Live-Update. Diese gemergten Features sind noch nicht auf dem Live-Server:
+ZUM SCHLUSS, nach der Retro: Live-Update. Diese gemergten Features sind noch nicht auf dem Live-Server:
 $open
-Sag dem Nutzer als Erstes in diesem Chat in einfachem Deutsch, was er tun soll: die Schritte aus $LIVE_UPDATE_DOC (Abschnitt Update), dazu, was er nach dem Update auf der Live-Seite prüfen soll (aus den Issues oben, je Feature ein bis zwei Punkte). Ein Update spielt immer den neuesten Stand ein, also alle oben genannten Features auf einmal. Schließ mit dem Satz: Wenn das Update eingespielt und geprüft ist, tippe hier „Update eingespielt“. Danach machst du die Retro.
+Mach zuerst die Retro wie gewohnt. Sag dem Nutzer danach, als letzten Teil deiner Schluss-Zusammenfassung, in einfachem Deutsch, was er tun soll: die Schritte aus $LIVE_UPDATE_DOC (Abschnitt Update), dazu, was er nach dem Update auf der Live-Seite prüfen soll (aus den Issues oben, je Feature ein bis zwei Punkte). Ein Update spielt immer den neuesten Stand ein, also alle oben genannten Features auf einmal. Schließ mit dem Satz: Wenn das Update eingespielt und geprüft ist, tippe hier „Update eingespielt“.
 Schreibt der Nutzer „Update eingespielt“ (oder sinngemäß), lösche alle Dateien in $LIVE_DIR (rm -f $LIVE_DIR/*) und bestätige ihm kurz, dass der Chat danach automatisch archiviert wird. Meldet er dabei einen Fehler, lösch nichts, sondern hilf ihm erst.
-Solange die Dateien da sind, wird dieser Chat nicht automatisch beendet. Steht die Bestätigung bei deiner Schluss-Zusammenfassung noch aus, wiederhole dort die Bitte, nach dem Update „Update eingespielt“ zu tippen, und nimm sie in die Push-Benachrichtigung auf.
+Solange die Dateien da sind, wird dieser Chat nicht automatisch beendet. Nimm die Bitte, nach dem Update „Update eingespielt“ zu tippen, auch in die Push-Benachrichtigung auf (die gibt es dann immer). Schreibt der Nutzer schon vorher „Update eingespielt“, gilt dasselbe.
 
 EOF
 }
@@ -68,8 +68,6 @@ retro_prompt() { # $1 Issue-Nr, $2 Titel
   local key="${REPO//\//__}__$1"
   cat <<EOF
 $RETRO_CMD Retrospektive für das gerade gemergte Feature #$1 "$2" in $REPO. Dieser Chat wurde nach dem Merge automatisch vom Factory-Wächter gestartet.
-
-$(live_update_block)
 
 Die Sitzungen, um die es geht, sind die Factory-Läufe dieses Features (nicht dieser Chat):
 - Protokolle je Lauf, inklusive Teil-Agenten: $DATA_DIR/archive/$key/*.jsonl (stream-json von claude -p; Teil-Agenten erkennst du an parent_tool_use_id). Fehlt das Archiv (ältere Features), nimm die übrigen Quellen.
@@ -89,6 +87,8 @@ Handbuch heißt: die Anweisungstexte für die Agenten. In der Factory alles unte
 7. Ausrollen: Projekt-Änderungen auf main pushen. Factory-Änderungen in $FACTORY_DIR auf main committen und pushen, dann /usr/local/bin/factory-rollout, aber nur, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer). Läuft einer, warte darauf (Monitor mit until-Schleife, Zeitgrenze 12 Stunden) und rolle danach aus.
 8. Push-Benachrichtigung aufs Handy (Tool PushNotification, per ToolSearch laden) nur, wenn du das Handbuch geändert hast (zur Info: je Änderung ein Satz) oder etwas auf den Nutzer wartet (Zurücknehmen oder Vorschlag, mit Empfehlung, Ja oder Nein). Gab es nichts zu tun, keine Benachrichtigung.
 Schreib am Ende eine kurze Zusammenfassung in diesen Chat. Schlag dem Nutzer danach das nächste Feature aus der Bau-Reihenfolge in features/INDEX.md vor und bitte ihn, in einem neuen Chat "/mattpocock-skills:grill-with-docs" einzugeben und danach in derselben Sitzung "/mattpocock-skills:to-spec". Beide Befehle kann nur er starten.
+
+$(live_update_block)
 EOF
 }
 
