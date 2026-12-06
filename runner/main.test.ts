@@ -121,6 +121,19 @@ test("Ungelesene Hinweise zählen nur von berechtigten Personen und nie mit Mark
   assert.equal(unreadHumanComments(cfg({ allowedUsers: ["Fremd"] }), i, "2026-11-11T10:00:00Z").length, 1);
 });
 
+test("Die Zerlegung in Tickets ist kein Hinweis des Menschen (sonst Änderungswunsch-Lauf ohne Wunsch, #215)", () => {
+  const i = issue([
+    at("alex", "<!-- software-factory:approved:check -->\nFreigegeben", "2026-11-11T10:00:00Z"),
+    at("alex", "### 🧩 Zerlegung in Tickets\n\n1. **Grundgerüst** (#2)", "2026-11-11T10:05:00Z"),
+  ]);
+  assert.equal(unreadHumanComments(cfg(), i, "2026-11-11T10:00:00Z").length, 0);
+  assert.equal(humanCommentsSinceFactory(cfg(), i).length, 0);
+  // Ein echter Hinweis daneben zählt weiter
+  i.comments.push(at("alex", "Bitte den Knopf grün machen", "2026-11-11T10:06:00Z"));
+  assert.equal(unreadHumanComments(cfg(), i, "2026-11-11T10:00:00Z").length, 1);
+  assert.equal(humanCommentsSinceFactory(cfg(), i).length, 1);
+});
+
 test("Nur die erste Abnahme lässt Hinweise für den Bau ungelesen", () => {
   const src = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
   assert.ok(src.includes('if (phase !== "accept" || mode !== "new") setState('), "seenUntil-Regel für die Abnahme fehlt");

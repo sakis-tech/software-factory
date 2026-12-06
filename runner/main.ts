@@ -211,18 +211,23 @@ export function reworksSinceApproval(issue: Issue): number {
   return n;
 }
 
+/** Info-Kommentar eines Agenten ohne Marker (Zerlegung in Tickets aus /to-tickets). Agent und Mensch können denselben
+ *  Login haben, deshalb zählt die feste Überschrift: Sonst gilt die Zerlegung im Review als Änderungswunsch. */
+export const isAgentInfoComment = (c: Comment) => c.body.trimStart().startsWith("### 🧩 Zerlegung in Tickets");
+const isHumanNote = (cfg: Config, c: Comment) => !c.body.includes(MARK) && !isAgentInfoComment(c) && isTrusted(cfg, loginOf(c));
+
 /** Kommentare berechtigter Menschen nach dem letzten Kommentar der Factory. */
 export function humanCommentsSinceFactory(cfg: Config, issue: Issue): Comment[] {
   let last = -1;
   issue.comments.forEach((c, i) => { if (isFactoryComment(c)) last = i; });
-  return issue.comments.slice(last + 1).filter((c) => !c.body.includes(MARK) && isTrusted(cfg, loginOf(c)));
+  return issue.comments.slice(last + 1).filter((c) => isHumanNote(cfg, c));
 }
 
 /** Kommentare berechtigter Menschen, die nach dem letzten Auftrag an Prüfung oder Bau kamen (z. B. während eines Laufs).
  *  Ohne seenUntil (Issue aus der Zeit vor dieser Regel) keine: Dann gilt nur humanCommentsSinceFactory. */
 export function unreadHumanComments(cfg: Config, issue: Issue, seenUntil?: string): Comment[] {
   if (seenUntil === undefined) return [];
-  return issue.comments.filter((c) => !c.body.includes(MARK) && isTrusted(cfg, loginOf(c)) && c.createdAt > seenUntil);
+  return issue.comments.filter((c) => isHumanNote(cfg, c) && c.createdAt > seenUntil);
 }
 
 /** Zeitstempel des neuesten Kommentars ("" ohne Kommentare): bis hierhin stand alles im Auftrag. */
