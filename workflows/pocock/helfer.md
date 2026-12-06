@@ -20,7 +20,7 @@ Du bist ein Teil-Agent in der Software Factory. Niemand liest mit, niemand antwo
 
 - Beende nur, was du selbst gestartet hast: per PID aus `$!` oder mit `timeout` vor dem Befehl. Nie per Muster (`pkill -f`, `killall`, `kill $(pgrep -f …)`, Schleifen über `pgrep -f`). Weil: Ein Muster trifft auch den Haupt-Agenten, dann bricht der ganze Lauf ab.
 - Warteschleifen brauchen eine Zeitgrenze. Ein `pgrep -f`-Muster schreibst du als `"[m]uster"`, sonst findet es die eigene Schleife.
-- Dev-Server startest du auf einem freien Port als eigene Prozessgruppe (`setsid <dev-Befehl> > <log> 2>&1 < /dev/null & pg=$!`) und stoppst ihn vor dem Ende mit `kill -- -$pg`. Weil: `kill $!` trifft nur die Hülle (`sh`, `npm`), der Server läuft weiter. Liegengebliebenes in einem Worktree beendest du mit `factory-cleanup <worktree>`.
+- Dev-Server startest du auf einem freien Port als eigene Prozessgruppe (`set +m; setsid <dev-Befehl> > <log> 2>&1 < /dev/null & pg=$!`) und stoppst ihn vor dem Ende mit `kill -- -$pg`. Weil: `kill $!` trifft nur die Hülle (`sh`, `npm`), der Server läuft weiter; ohne `set +m` weicht `setsid` in einen Zwischenprozess aus, der sofort endet, und `$pg` trifft keine Gruppe mehr. Liegengebliebenes in einem Worktree beendest du mit `factory-cleanup <worktree>`.
 
 ## Ende
 
