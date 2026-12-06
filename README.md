@@ -237,6 +237,8 @@ systemctl daemon-reload && systemctl enable --now factory-lead
 
 Projektbezogene Angaben (Repo, lokaler Klon, Vorschau-Adresse) stehen nur in `factory-lead.env` auf dem Server, nicht im Repo.
 
+**Ein Chat pro Feature** (`FACTORY_LEAD_ONE_CHAT=1`, Standard aus): Statt je Ereignis einen eigenen Chat zu öffnen, startet der Wächter beim ersten Status eines Issues einen Feature-Chat und legt jedes weitere Ereignis als Datei unter `/var/lib/factory-lead/events/<Issue>/` ab (`one-chat.sh`). Der Chat wartet darauf mit `wait-event.sh` im Hintergrund, so bleibt es ein Fenster in der App. Er meldet jeden Schritt kurz (ℹ️) und jede Aufgabe für den Menschen abgesetzt (👉; bei „PR bereit“ und am Schluss: was gebaut wurde, was zu tun ist, wann gemergt werden kann, was als Nächstes kommt). Fehler bearbeitet er mit `/mattpocock-skills:diagnosing-bugs`; passt kein Pocock-Skill, fragt er vorher. Nach dem Merge bittet er den Menschen, `/mattpocock-skills:retro` zu tippen (nur der Mensch kann den Skill starten), und macht dort Retro, Live-Update-Hinweis und Verbesserungs-PR. Handy-Benachrichtigungen kommen aus Hintergrund-Chats nicht an (Claude Code hält sie für ein aktives Terminal). Endet der Chat-Prozess, setzt der Wächter ihn mit seinem Verlauf fort (erscheint dann als neues Fenster). Beendet wird er, wenn das Feature fertig ist, kein Live-Update aussteht und seit `FACTORY_LEAD_IDLE_HOURS` niemand geschrieben hat. Rückweg: `FACTORY_LEAD_ONE_CHAT=0`, `systemctl restart factory-lead`.
+
 ## Das Ziel-Repo
 
 Die Factory liest `.factory/setup.json` im Ziel-Repo:

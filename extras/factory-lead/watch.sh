@@ -25,6 +25,9 @@ IDLE_HOURS="${FACTORY_LEAD_IDLE_HOURS:-6}"
 # Leer = aus.
 LIVE_UPDATE_DOC="${FACTORY_LEAD_LIVE_UPDATE_DOC:-}"
 LIVE_DIR="$STATE_DIR/live-pending"
+# Ein Chat pro Feature: 1 = ein Chat begleitet jedes Feature von der Spec bis nach dem Merge (one-chat.sh),
+# 0 = je Ereignis ein eigener Chat (bisheriger Ablauf). Rückweg: auf 0 setzen, systemctl restart factory-lead.
+ONE_CHAT="${FACTORY_LEAD_ONE_CHAT:-0}"
 mkdir -p "$STATE_DIR/stage" "$STATE_DIR/sessions" "$STATE_DIR/improve-prs" "$LIVE_DIR"
 log() { echo "$(date -Is) $*"; }
 
@@ -65,10 +68,19 @@ EOF
 }
 
 retro_prompt() { # $1 Issue-Nr, $2 Titel
-  local key="${REPO//\//__}__$1"
   cat <<EOF
 $RETRO_CMD Retrospektive für das gerade gemergte Feature #$1 "$2" in $REPO. Dieser Chat wurde nach dem Merge automatisch vom Factory-Wächter gestartet.
 
+$(retro_rules "$1")
+Schreib am Ende eine kurze Zusammenfassung in diesen Chat. Schlag dem Nutzer danach das nächste Feature aus der Bau-Reihenfolge in features/INDEX.md vor und bitte ihn, in einem neuen Chat "/mattpocock-skills:grill-with-docs" einzugeben und danach in derselben Sitzung "/mattpocock-skills:to-spec". Beide Befehle kann nur er starten.
+
+$(live_update_block)
+EOF
+}
+
+retro_rules() { # $1 Issue-Nr: Quellen und Zusatzregeln der Retro (eine Quelle für beide Abläufe)
+  local key="${REPO//\//__}__$1"
+  cat <<EOF
 Die Sitzungen, um die es geht, sind die Factory-Läufe dieses Features (nicht dieser Chat):
 - Protokolle je Lauf, inklusive Teil-Agenten: $DATA_DIR/archive/$key/*.jsonl (stream-json von claude -p; Teil-Agenten erkennst du an parent_tool_use_id). Fehlt das Archiv (ältere Features), nimm die übrigen Quellen.
 - Zusammenfassungen je Lauf: $DATA_DIR/runs/*__${key}__*.json (Ergebnis, Fehlertext, Dauer, Kosten-Gegenwert)
@@ -86,9 +98,6 @@ Handbuch heißt: die Anweisungstexte für die Agenten. In der Factory alles unte
 6. Alles andere (Code, Tests, Lint-Regeln, Test-Einstellungen des Projekts, Maschine) legst du dem Nutzer als Vorschlag vor: nach Schwere sortiert, in einfachem Deutsch (er ist kein Programmierer), je Vorschlag ein Satz Nutzen und deine Empfehlung. Umsetzen erst nach seinem Ja.
 7. Ausrollen: Projekt-Änderungen auf main pushen. Factory-Änderungen in $FACTORY_DIR auf main committen und pushen, dann /usr/local/bin/factory-rollout, aber nur, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer). Läuft einer, warte darauf (Monitor mit until-Schleife, Zeitgrenze 12 Stunden) und rolle danach aus.
 8. Push-Benachrichtigung aufs Handy (Tool PushNotification, per ToolSearch laden) nur, wenn du das Handbuch geändert hast (zur Info: je Änderung ein Satz) oder etwas auf den Nutzer wartet (Zurücknehmen oder Vorschlag, mit Empfehlung, Ja oder Nein). Gab es nichts zu tun, keine Benachrichtigung.
-Schreib am Ende eine kurze Zusammenfassung in diesen Chat. Schlag dem Nutzer danach das nächste Feature aus der Bau-Reihenfolge in features/INDEX.md vor und bitte ihn, in einem neuen Chat "/mattpocock-skills:grill-with-docs" einzugeben und danach in derselben Sitzung "/mattpocock-skills:to-spec". Beide Befehle kann nur er starten.
-
-$(live_update_block)
 EOF
 }
 
@@ -172,6 +181,9 @@ archive() { # $1 Nr: Chats eines fertigen Issues beenden (Gesprächsverlauf blei
   rm -f "$f"
 }
 
+# shellcheck source=one-chat.sh
+[ "$ONE_CHAT" = 1 ] && . "$(dirname "$0")/one-chat.sh"
+
 first=1
 while true; do
   json=$(gh issue list -R "$REPO" --label factory --state all --limit 50 --json number,title,state,stateReason,labels 2>/dev/null) || { sleep "$INTERVAL"; continue; }
@@ -188,6 +200,19 @@ while true; do
     echo "$stage" > "$f"
     log "issue=$nr $old -> $stage"
     if [ "$first" = 1 ] && [ -z "$old" ]; then continue; fi  # Beim allerersten Start nur merken
+    if [ "$ONE_CHAT" = 1 ]; then
+      if [ "$stage" = "done" ]; then
+        archive "$nr"  # Chats aus dem bisherigen Ablauf, falls noch welche offen sind
+        [ -n "$LIVE_UPDATE_DOC" ] && printf '%s\n' "$title" > "$LIVE_DIR/$nr"
+        echo "$nr" > "$STATE_DIR/last-done"
+      fi
+      if [ "$stage" = "closed" ]; then
+        archive "$nr"
+        [ -f "$STATE_DIR/sessions/feature-$nr" ] || continue  # nie begleitet: kein Chat nur für "geschlossen"
+      fi
+      stage_event "$nr" "$title" "$old" "$stage" | feature_event "$nr" "$title"
+      continue
+    fi
     case "$stage" in
       question|failed|rejected|review) act "$nr" "$title" "$stage" || retry_later "$f" "$old" "issue=$nr $stage" ;;
       closed) archive "$nr" ;;
@@ -209,11 +234,17 @@ while true; do
       [ -e "$f" ] && continue
       touch "$f"
       if [ "$first" = 1 ]; then log "improve-pr=$pnr schon offen beim Start, nur gemerkt"; continue; fi
+      ld=$(cat "$STATE_DIR/last-done" 2>/dev/null || true)
+      if [ "$ONE_CHAT" = 1 ] && [ -n "$ld" ] && [ -f "$STATE_DIR/sessions/feature-$ld" ]; then
+        improve_event "$pnr" "$ptitle" | feature_event "$ld" "$(cat "$EVENTS_DIR/$ld/.title" 2>/dev/null || echo "Feature #$ld")"
+        continue
+      fi
       start_chat "improve" "Factory-Verbesserung PR #$pnr" "$(improve_prompt "$pnr" "$ptitle")" || retry_later "$f" "" "improve-pr=$pnr"
     done < <(echo "${prs:-[]}" | jq -r '.[] | select(.title|startswith("Verbesserung")) | [.number, .title] | @tsv')
   fi
+  [ "$ONE_CHAT" = 1 ] && ensure_features
   # Ruhende Retro-/Verbesserungs-Chats alle 10 Durchgänge prüfen
-  tick=$(( ${tick:-0} + 1 )); [ $(( tick % 10 )) -eq 1 ] && reap_idle
+  tick=$(( ${tick:-0} + 1 )); [ $(( tick % 10 )) -eq 1 ] && { reap_idle; [ "$ONE_CHAT" = 1 ] && reap_features; }
   first=0
   sleep "$INTERVAL"
 done
