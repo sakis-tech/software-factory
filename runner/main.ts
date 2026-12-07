@@ -12,7 +12,7 @@ import { join } from "node:path";
 export type Config = {
   repos: string[];
   label: string;
-  /** Wie viele Agent-Läufe gleichzeitig, über alle Phasen und Repos (Prüfung, Bau, Abnahme, Verbesserung) */
+  /** Wie viele Agent-Läufe gleichzeitig, über alle Phasen und Repos (Prüfung, Bau, Abnahme) */
   maxParallel: number;
   model: string;
   workflow: string;
@@ -31,10 +31,6 @@ export type Config = {
   /** GitHub-Nutzer, deren Kommentare die Factory als Antwort oder Änderungswunsch annimmt (zusätzlich zum eigenen Login) */
   allowedUsers?: string[];
   project?: { owner: string; number: number };
-  /** Factory-Repo, in dem der Verbesserungs-Lauf Vorschläge als Pull Request öffnet */
-  factoryRepo?: string;
-  /** Verbesserungs-Lauf automatisch alle X Tage (zusätzlich zu `factory-improve`). Standard: aus */
-  improve?: { everyDays?: number; afterEachFeature?: boolean };
   /** Vorschau pro PR mit Passwortschutz (Nutzer "factory"). Mit domain über HTTPS, sonst http://<host>:<4000+slot> */
   preview?: { host: string; domain?: string; publicUrl?: string; password: string; max?: number; memory?: string };
 };
@@ -339,21 +335,29 @@ export const agentLimits = (cfg: Config) => [
 // und legt sie außerhalb des Job-Ordners ab (dort schreibt der Agent). finish() übernimmt sie in metrics.jsonl.
 // Was in der letzten Minute vor dem Ende passiert, kann fehlen; ein Abbruch des Hauptprozesses steht in oomKilled.
 
-export type MemorySample = { peakMB: number | null; oomKill: number | null; oomAt?: string[] };
+// anonPeakMB: höchste Abtastung von `anon` aus memory.stat (belegter Speicher ohne Datei-Cache). memPeakMB/peakMB zählt
+// den Datei-Cache mit und steht im Bau deshalb fast immer an der Grenze; bleibt nur noch zum Vergleich.
+export type MemorySample = { peakMB: number | null; oomKill: number | null; anonPeakMB?: number | null; oomAt?: string[] };
 
-/** Neuer Messwert zum gespeicherten: Steigt oom_kill, wird der Zeitpunkt vermerkt (je neuem Abbruch einmal, höchstens 50). */
+/** Neuer Messwert zum gespeicherten: Steigt oom_kill, wird der Zeitpunkt vermerkt (je neuem Abbruch einmal, höchstens 50).
+ *  anonPeakMB behält das Maximum aller Abtastungen (peakMB hält der Kernel selbst). */
 export function mergeMemory(prev: MemorySample | null, sample: MemorySample, now: string): MemorySample {
   const before = prev?.oomKill ?? 0;
   const oomAt = [...(prev?.oomAt ?? [])];
   const added = Math.max(0, (sample.oomKill ?? 0) - before);
   for (let i = 0; i < added && oomAt.length < 50; i++) oomAt.push(now);
-  return { ...sample, oomAt };
+  const anon = [prev?.anonPeakMB, sample.anonPeakMB].filter((v): v is number => typeof v === "number");
+  return { ...sample, anonPeakMB: anon.length ? Math.max(...anon) : null, oomAt };
 }
 
-export function parseMemory(peak: string | null, events: string | null): MemorySample {
+export function parseMemory(peak: string | null, events: string | null, stat: string | null = null): MemorySample {
   const bytes = peak === null ? NaN : Number(peak.trim());
   const oom = events?.match(/^oom_kill (\d+)$/m);
-  return { peakMB: Number.isFinite(bytes) ? Math.round(bytes / 1048576) : null, oomKill: oom ? Number(oom[1]) : null };
+  const anon = stat?.match(/^anon (\d+)$/m);
+  return {
+    peakMB: Number.isFinite(bytes) ? Math.round(bytes / 1048576) : null, oomKill: oom ? Number(oom[1]) : null,
+    anonPeakMB: anon ? Math.round(Number(anon[1]) / 1048576) : null,
+  };
 }
 
 const cgroupDirs = (id: string) => [`/sys/fs/cgroup/system.slice/docker-${id}.scope`, `/sys/fs/cgroup/docker/${id}`];
@@ -364,14 +368,14 @@ function sampleMemory(cfg: Config, c: Container) {
   for (const dir of cgroupDirs(c.id)) {
     if (!existsSync(join(dir, "memory.peak"))) continue;
     const read = (f: string) => { try { return readFileSync(join(dir, f), "utf8"); } catch { return null; } };
-    const sample = parseMemory(read("memory.peak"), read("memory.events"));
+    const sample = parseMemory(read("memory.peak"), read("memory.events"), read("memory.stat"));
     if (sample.peakMB === null) return;
     mkdirSync(join(cfg.dataDir, "memory"), { recursive: true });
     let prev: MemorySample | null = null;
     try { prev = JSON.parse(readFileSync(memoryFile(cfg, c.id), "utf8")); } catch {}
     const merged = mergeMemory(prev, sample, new Date().toISOString());
     // Zeitpunkt jedes Speichermangel-Abbruchs im Journal (Genauigkeit: ein Durchgang, pollSeconds)
-    if ((merged.oomKill ?? 0) > (prev?.oomKill ?? 0)) log("job:oom", { repo: c.repo, issue: c.issue, phase: c.phase, oomKill: merged.oomKill, peakMB: merged.peakMB });
+    if ((merged.oomKill ?? 0) > (prev?.oomKill ?? 0)) log("job:oom", { repo: c.repo, issue: c.issue, phase: c.phase, oomKill: merged.oomKill, peakMB: merged.peakMB, anonMB: sample.anonPeakMB });
     writeFileSync(memoryFile(cfg, c.id), JSON.stringify(merged));
     return;
   }
@@ -737,7 +741,7 @@ async function ensurePausedLabel(repo: string) {
   pausedLabelReady.add(repo);
 }
 
-// ---------- Protokoll-Archiv (Grundlage für /retro und den Verbesserungs-Lauf) ----------
+// ---------- Protokoll-Archiv (Grundlage für /retro) ----------
 
 /** Wie lange archivierte Protokolle aufbewahrt werden. */
 export const ARCHIVE_DAYS = 90;
@@ -839,7 +843,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   // Erst jetzt festhalten: Wirft ein GitHub-Aufruf oben (z. B. GitHub nicht erreichbar), bleibt der Container
   // stehen und finish() läuft im nächsten Durchlauf erneut. Stünde das hier vorher, käme der Lauf doppelt in die Statistik.
   const memory = takeMemory(cfg, c);
-  // Kurze Zusammenfassung des Laufs dauerhaft festhalten: Grundlage für den Verbesserungs-Lauf
+  // Kurze Zusammenfassung des Laufs dauerhaft festhalten: Grundlage für /retro
   try {
     const runsDir = join(cfg.dataDir, "runs");
     mkdirSync(runsDir, { recursive: true });
@@ -848,7 +852,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       status: metricStatus, problem, reported: status,
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
-      memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
+      memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }
   archiveRun(cfg, c.repo, c.issue, c.phase);
@@ -857,7 +861,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
     status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model,
-    memPeakMB: memory.peakMB, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
+    memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
   }) + "\n");
 
   await docker(["rm", "-f", c.name]).catch(() => {});
@@ -988,58 +992,6 @@ async function syncPreviews(cfg: Config, repo: string, issues: Issue[]) {
   if (changed) await writeCaddy(cfg, await listPreviews());
 }
 
-// ---------- Verbesserungs-Lauf ----------
-// Wertet alle bisherigen Läufe aus und schlägt Änderungen an Playbook/Skills als PR im Factory-Repo vor.
-// Auslöser: `factory-improve` (legt eine Anforderungs-Datei an) oder automatisch alle improve.everyDays Tage.
-// Belegt einen Agent-Platz wie jeder andere Lauf.
-
-async function improveRunning(cfg: Config): Promise<boolean> {
-  const lines = (await docker(["ps", "-a", "--filter", "label=sf.improve=1", "--format", "{{.Names}}|{{.State}}|{{.RunningFor}}"])).trim().split("\n").filter(Boolean);
-  let running = false;
-  for (const line of lines) {
-    const [name, state] = line.split("|");
-    if (state === "running") {
-      const started = JSON.parse(await docker(["inspect", name]))[0].State.StartedAt;
-      if ((Date.now() - Date.parse(started)) / 60000 <= cfg.jobTimeoutMinutes) { running = true; continue; }
-      log("improve:timeout", { container: name });
-      await docker(["kill", name]).catch(() => {});
-    }
-    const out = await docker(["logs", "--tail", "5", name]).catch(() => "");
-    log("improve:finished", { container: name, tail: redact(out.trim().slice(-600)) });
-    await docker(["rm", "-f", name]).catch(() => {});
-  }
-  return running;
-}
-
-async function maybeImprove(cfg: Config, freeSlots: number) {
-  if (freeSlots <= 0) return;
-  const requested = join(cfg.dataDir, "improve-requested");
-  const lastRun = join(cfg.dataDir, "improve-last");
-  const days = cfg.improve?.everyDays;
-  const due = !!days && (!existsSync(lastRun) || Date.now() - statSync(lastRun).mtimeMs > days * 86400000);
-  if (!existsSync(requested) && !due) return;
-  if (!cfg.factoryRepo) { rmSync(requested, { force: true }); log("improve:error", { error: "factoryRepo fehlt in der Config" }); return; }
-
-  const work = join(cfg.dataDir, "improve-work");
-  const runs = join(cfg.dataDir, "runs");
-  const metrics = join(cfg.dataDir, "metrics.jsonl");
-  mkdirSync(work, { recursive: true }); mkdirSync(runs, { recursive: true });
-  if (!existsSync(metrics)) writeFileSync(metrics, "");
-  chownSync(work, CONTAINER_UID, CONTAINER_UID);
-  const ghToken = (await gh(["auth", "token"])).trim();
-  const authVar = process.env.CLAUDE_CODE_OAUTH_TOKEN ? "CLAUDE_CODE_OAUTH_TOKEN" : "ANTHROPIC_API_KEY";
-  await docker(["run", "-d", "--name", "sf-improve", "--label", "sf.improve=1",
-    ...agentLimits(cfg),
-    "-e", `REPO=${cfg.factoryRepo}`, "-e", `MODEL=${cfg.model}`, "-e", "GH_TOKEN", "-e", authVar,
-    "-v", `${work}:/work`, "-v", `${runs}:/data/runs:ro`, "-v", `${metrics}:/data/metrics.jsonl:ro`,
-    "--entrypoint", "/factory/improve.sh", cfg.image], { GH_TOKEN: ghToken });
-  // Plan 2.2: Anforderung erst nach dem Start löschen. Wirft oben ein Aufruf (GitHub oder Docker nicht erreichbar),
-  // bleibt sie liegen und der nächste Durchlauf versucht es erneut.
-  rmSync(requested, { force: true });
-  writeFileSync(lastRun, new Date().toISOString());
-  log("improve:started", { repo: cfg.factoryRepo });
-}
-
 // ---------- Hauptschleife ----------
 
 /** Ein Lauf ging verloren (z. B. Server-Neustart): einmal automatisch neu starten, danach entscheidet der Mensch. */
@@ -1087,11 +1039,6 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
       rmSync(scenarioDir(cfg, repo, issue.number), { recursive: true, force: true });
       rmSync(stateFile(cfg, repo, issue.number), { force: true });
       log("job:done", { repo, issue: issue.number });
-      // Wie /retro für das Projekt: nach jedem fertigen Feature wertet der Verbesserungs-Lauf die Factory aus
-      if (cfg.improve?.afterEachFeature && cfg.factoryRepo) {
-        writeFileSync(join(cfg.dataDir, "improve-requested"), `${repo}#${issue.number}\n`);
-        log("improve:requested", { repo, issue: issue.number });
-      }
     }
   }
 
@@ -1209,8 +1156,7 @@ async function tick(cfg: Config) {
     }
   }
   containers = (await listContainers()).filter((c) => c.running);
-  const improving = await improveRunning(cfg);
-  const slots = { free: cfg.maxParallel - containers.length - (improving ? 1 : 0) };
+  const slots = { free: cfg.maxParallel - containers.length };
   // Wecker: abgelaufene Pause → einmal nachfragen (nur ohne laufende Läufe, die teilen sich das Limit)
   const limitPaused = containers.length === 0 ? await wakeLimitPause(cfg).catch((e) => { log("limit:error", { error: String(e) }); return true; }) : !!activeLimitPause(cfg);
 
@@ -1219,8 +1165,6 @@ async function tick(cfg: Config) {
     try { await tickRepo(cfg, repo, containers, slots, limitPaused); }
     catch (e) { log("repo:error", { repo, error: String(e) }); }
   }
-
-  if (!limitPaused) await maybeImprove(cfg, slots.free).catch((e) => log("improve:error", { error: String(e) }));
 }
 
 async function main() {

@@ -51,8 +51,6 @@ cd /opt/software-factory
 
 Das Skript installiert Docker, die GitHub CLI und Bun, legt die Konfiguration unter `/etc/software-factory/` an, baut das Image für die Agent-Container und richtet den Runner als Systemdienst ein. Beim ersten Mal dauert das ein paar Minuten.
 
-> **Tipp:** Willst du später die Verbesserungs-Vorschläge der Factory nutzen (Schritt 11), forke das Repo vorher auf GitHub und klone deinen Fork statt `AlexPEClub/software-factory`. Die Factory erkennt das automatisch.
-
 Am Ende listet es auf, was noch fehlt. Das sind die nächsten drei Schritte. Du kannst `./setup.sh` jederzeit erneut ausführen; schon Installiertes wird übersprungen.
 
 ## 4. Claude anmelden
@@ -243,21 +241,11 @@ factory-stats --seit 2026-11-20        # ab einem Datum, z. B. seit einer Änder
 
 Du siehst unter anderem die Laufzeit pro Aufgabe, wie oft die Prüfung zurückfragt und wie oft die Abnahme beim ersten Mal besteht.
 
-**Verbesserungs-Lauf:** Die Factory kann ihre eigenen Läufe auswerten und konkrete Änderungen an Playbook und Skills vorschlagen:
-
-```bash
-factory-improve
-```
-
-Ein Agent schaut sich Metriken, Rückfragen, Abnahme-Befunde und deine Änderungswünsche an. Findet er ein Muster mit mindestens zwei Belegen, öffnet er einen Pull Request in **deiner Kopie** des Factory-Repos (`factoryRepo` in der Konfiguration). Sonst legt er ein Issue mit der Auswertung an. Sinnvoll wird das ab etwa 20 Läufen.
-
-Hast du einen Verbesserungs-PR gemergt, holst du die neue Version auf den Server:
+**Verbessern:** Nach jedem gemergten Feature wertet eine Retro (`/mattpocock-skills:retro`, angestoßen von `extras/factory-lead`) die Läufe aus und schärft das Handbuch. Änderungen an der Factory holst du so auf den Server:
 
 ```bash
 factory-rollout
 ```
-
-> Damit Verbesserungs-PRs bei dir landen, brauchst du eine eigene Kopie: Hast du auf dem Server deinen Fork geklont (Tipp in Schritt 3), trägt `add-repo.sh` ihn automatisch als `factoryRepo` ein. Sonst kannst du ihn später in `/etc/software-factory/config.json` eintragen.
 
 ## 12. Einstellungen
 
@@ -265,7 +253,7 @@ Die Konfiguration liegt in `/etc/software-factory/config.json`. Die wichtigsten 
 
 | Feld | Standard | Bedeutung |
 |---|---|---|
-| `maxParallel` | `2` | Wie viele Agent-Läufe gleichzeitig laufen (Prüfung, Entwicklung, Abnahme, Verbesserung), über alle Repos zusammen |
+| `maxParallel` | `2` | Wie viele Agent-Läufe gleichzeitig laufen (Prüfung, Entwicklung, Abnahme), über alle Repos zusammen |
 | `model` | `opus` | Modell für alle Agents |
 | `jobTimeoutMinutes` | `90` | Danach wird ein Lauf abgebrochen |
 | `containerMemory` | `3g` | Arbeitsspeicher pro Agent-Container |
@@ -273,7 +261,6 @@ Die Konfiguration liegt in `/etc/software-factory/config.json`. Die wichtigsten 
 | `preview.domain` | leer | Subdomain für HTTPS-Vorschauen (Schritt 6b) |
 | `preview.publicUrl` | leer | Eigene Adresse der ersten Vorschau, wenn ein Proxy davor sitzt (z. B. `tailscale serve` von 443 auf Port 4001). Steht dann im PR-Kommentar und kommt als `PREVIEW_PUBLIC_URL` in den Vorschau-Container, damit die App ihre Links (etwa in Mails) darauf baut. |
 | `allowedUsers` | `[]` | Weitere GitHub-Nutzer, deren Antworten und Änderungswünsche die Factory annimmt. Dein eigener Login zählt immer |
-| `improve.everyDays` | `0` (aus) | Automatischer Verbesserungs-Lauf alle X Tage. Sonst nur mit `factory-improve` |
 
 Nach Änderungen: `systemctl restart software-factory`.
 

@@ -20,10 +20,5 @@
     "domain": "",
     "password": "AUTO",
     "max": 1
-  },
-  "factoryRepo": "AUTO",
-  "improve": {
-    "everyDays": 0,
-    "afterEachFeature": false
   }
 }

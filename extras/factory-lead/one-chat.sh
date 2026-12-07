@@ -81,19 +81,11 @@ $(retro_rules "$nr")
    Statt der Handy-Nachricht aus Punkt 8 gilt hier: Handbuch-Änderungen als ℹ️, Vorschläge und Zurücknehmen als 👉.
 3. Danach das Live-Update (falls unten genannt) und zum Schluss 👉 in vier Teilen. Was als Nächstes kommt: das nächste Feature aus der Bau-Reihenfolge in features/INDEX.md; der Nutzer tippt in einem neuen Chat "/mattpocock-skills:grill-with-docs" und danach in derselben Sitzung "/mattpocock-skills:to-spec".
 $(live_update_block)
-Ein Verbesserungsvorschlag der Factory kann noch als eigenes Ereignis kommen; der Warte-Befehl läuft also weiter.
 EOF
       ;;
     closed) echo "Bedeutung: Das Issue wurde ohne Merge geschlossen. Anweisung: ℹ️ melden. Für dieses Feature kommt nichts mehr." ;;
     *) echo "Anweisung: ℹ️ melden." ;;
   esac
-}
-
-improve_event() { # $1 PR-Nr, $2 Titel
-  cat <<EOF
-Zeit: $(date '+%d.%m. %H:%M'). Der Verbesserungs-Lauf der Factory hat im Factory-Repo $FACTORY_REPO den Pull Request #$1 "$2" geöffnet: Änderungen am Handbuch der Factory nach $FACTORY_DIR/playbooks/improve.md.
-Anweisung: Prüfe ihn (gh pr view $1 -R $FACTORY_REPO, gh pr diff $1 -R $FACTORY_REPO): echter Vorfall belegt, vorhandene Anweisung geschärft statt eine zweite daneben, Notiz "Gegriffen heißt: …" im Commit, keine Vorfall-Geschichten im Handbuch, nichts an runner/, image/, scripts/ oder extras/, Grenzen unangetastet (Freigabe, Issue-Text, unabhängige Abnahme, Rückfrage), nichts gegen Matt Pococks Skills. Dann 👉 kurz erklären, mit Empfehlung, Ja oder Nein. Nach seinem Ja: mergen, dann /usr/local/bin/factory-rollout, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer), sonst ℹ️, dass das Ausrollen nach dem laufenden Bau kommt, und es dann nachholen.
-EOF
 }
 
 put_event() { # $1 Nr, Text auf stdin: Ereignis ablegen

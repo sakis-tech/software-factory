@@ -12,12 +12,10 @@ PREVIEW_URL="${FACTORY_LEAD_PREVIEW_URL:-}"
 STATE_DIR="${FACTORY_LEAD_STATE_DIR:-/var/lib/factory-lead}"
 INTERVAL="${FACTORY_LEAD_INTERVAL:-60}"
 FACTORY_DIR="${FACTORY_DIR:-/opt/software-factory}"
-# Factory-Repo (Fork), in dem der Verbesserungs-Lauf seine Vorschläge als PR öffnet. Leer = nicht beobachten.
-FACTORY_REPO="${FACTORY_LEAD_FACTORY_REPO:-}"
 # /retro nach jedem Merge (Pococks Skill, Name des Plugin-Befehls). Leer = aus.
 RETRO_CMD="${FACTORY_LEAD_RETRO_CMD-/mattpocock-skills:retro}"
 DATA_DIR="${FACTORY_DATA_DIR:-/var/lib/software-factory}"
-# Retro- und Verbesserungs-Chats beenden, wenn sie so viele Stunden ruhen (Plan 3.4/1.2: jeder hält ~0,4 GB Speicher).
+# Retro-Chats beenden, wenn sie so viele Stunden ruhen (Plan 3.4/1.2: jeder hält ~0,4 GB Speicher).
 # Der Gesprächsverlauf bleibt erhalten (claude --resume). 0 = nie beenden.
 IDLE_HOURS="${FACTORY_LEAD_IDLE_HOURS:-6}"
 # Live-Update nach dem Merge: Datei im Projekt, die beschreibt, wie ein Update eingespielt wird (z. B. docs/betrieb.md).
@@ -28,7 +26,7 @@ LIVE_DIR="$STATE_DIR/live-pending"
 # Ein Chat pro Feature: 1 = ein Chat begleitet jedes Feature von der Spec bis nach dem Merge (one-chat.sh),
 # 0 = je Ereignis ein eigener Chat (bisheriger Ablauf). Rückweg: auf 0 setzen, systemctl restart factory-lead.
 ONE_CHAT="${FACTORY_LEAD_ONE_CHAT:-0}"
-mkdir -p "$STATE_DIR/stage" "$STATE_DIR/sessions" "$STATE_DIR/improve-prs" "$LIVE_DIR"
+mkdir -p "$STATE_DIR/stage" "$STATE_DIR/sessions" "$LIVE_DIR"
 log() { echo "$(date -Is) $*"; }
 
 preview_hint() {
@@ -89,7 +87,7 @@ Die Sitzungen, um die es geht, sind die Factory-Läufe dieses Features (nicht di
 Das Projekt ist der Arbeitsordner hier, die Factory liegt unter $FACTORY_DIR.
 
 Für diese Retro gelten zusätzlich zum Skill diese Regeln. Sie gehen dem Skill vor.
-Handbuch heißt: die Anweisungstexte für die Agenten. In der Factory alles unter workflows/, stacks/ und playbooks/, im Projekt CLAUDE.md, CODING_STANDARDS.md und docs/stack.md samt den Dateien, auf die es verweist.
+Handbuch heißt: die Anweisungstexte für die Agenten. In der Factory alles unter workflows/ und stacks/, im Projekt CLAUDE.md, CODING_STANDARDS.md und docs/stack.md samt den Dateien, auf die es verweist.
 1. Zuerst die letzte Änderung beurteilen. Such in beiden Repos den letzten Retro-Commit mit der Zeile "Gegriffen heißt:" (git log --grep "Gegriffen heißt") und prüfe ihn mit Zahlen aus factory-measure an den Läufen seither, nicht nach Eindruck. Gegriffen: bleibt. Kam nicht vor: bleibt. Nicht gegriffen: nicht selbst zurücknehmen, sondern dem Nutzer mit Empfehlung vorlegen; er sagt Ja oder Nein.
 2. Das Handbuch änderst du ohne Freigabe, aber nur nach einem echten Vorfall in den Läufen dieses Features. Einer reicht. Schärfe die Anweisung, die schon dazu da ist, statt eine zweite danebenzustellen. Nichts zu tun ist ein gültiges Ergebnis.
 3. Schreibweise im Handbuch: nur, was der Agent tun soll, wo nötig mit kurzem "weil". Keine Vorfall-Geschichten, keine Issue-Nummern, keine Zahlen aus Läufen. Jede Regel steht an genau einer Stelle.
@@ -98,15 +96,6 @@ Handbuch heißt: die Anweisungstexte für die Agenten. In der Factory alles unte
 6. Alles andere (Code, Tests, Lint-Regeln, Test-Einstellungen des Projekts, Maschine) legst du dem Nutzer als Vorschlag vor: nach Schwere sortiert, in einfachem Deutsch (er ist kein Programmierer), je Vorschlag ein Satz Nutzen und deine Empfehlung. Umsetzen erst nach seinem Ja.
 7. Ausrollen: Projekt-Änderungen auf main pushen. Factory-Änderungen in $FACTORY_DIR auf main committen und pushen, dann /usr/local/bin/factory-rollout, aber nur, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer). Läuft einer, warte darauf (Monitor mit until-Schleife, Zeitgrenze 12 Stunden) und rolle danach aus.
 8. Push-Benachrichtigung aufs Handy (Tool PushNotification, per ToolSearch laden) nur, wenn du das Handbuch geändert hast (zur Info: je Änderung ein Satz) oder etwas auf den Nutzer wartet (Zurücknehmen oder Vorschlag, mit Empfehlung, Ja oder Nein). Gab es nichts zu tun, keine Benachrichtigung.
-EOF
-}
-
-improve_prompt() { # $1 PR-Nr, $2 Titel
-  cat <<EOF
-Du bist die Projektleitung von $PROJECT_NAME (siehe CLAUDE.md und dein Gedächtnis). Dieser Chat wurde automatisch vom Factory-Wächter gestartet.
-
-Der Verbesserungs-Lauf der Software Factory hat im Factory-Repo $FACTORY_REPO den Pull Request #$1 "$2" geöffnet: Änderungen am Handbuch der Factory nach dem Verbesserungs-Playbook ($FACTORY_DIR/playbooks/improve.md).
-Prüfe den PR (gh pr view $1 -R $FACTORY_REPO, gh pr diff $1 -R $FACTORY_REPO): Hält er sich an das Playbook (echter Vorfall belegt, vorhandene Anweisung geschärft statt eine zweite danebengestellt, Notiz mit "Gegriffen heißt: …" im Commit, keine Vorfall-Geschichten im Handbuch, nichts an runner/, image/, scripts/ oder extras/)? Werden Grenzen aufgeweicht (Freigabe, Issue-Text, unabhängige Abnahme, Rückfrage)? Widerspricht etwas Matt Pococks Skills? Fass ihn dem Nutzer kurz in einfachem Deutsch zusammen, mit deiner Empfehlung, und schick ihm eine Push-Benachrichtigung (Tool PushNotification, per ToolSearch laden). Gemergt wird nur, wenn der Nutzer zustimmt. Nach dem Merge: /usr/local/bin/factory-rollout, aber nur, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer); sonst dem Nutzer sagen, dass das Ausrollen nach dem laufenden Bau passiert, und es dann nachholen.
 EOF
 }
 
@@ -144,14 +133,14 @@ retry_later() { # $1 Stand-Datei, $2 alter Stand, $3 Ereignis (für Zähler und 
   fi
 }
 
-# Plan 3.4: Retro- und Verbesserungs-Chats ruhen nach ihrer Arbeit und halten Speicher. Beendet wird ein Chat nur,
+# Plan 3.4: Retro-Chats ruhen nach ihrer Arbeit und halten Speicher. Beendet wird ein Chat nur,
 # wenn Claude Code ihn als ruhend meldet (status idle) und sein Gesprächsprotokoll seit IDLE_HOURS unverändert ist.
 # Chats zu offenen Issues (Rückfrage, Review) bleiben, bis das Issue fertig ist (archive).
 reap_idle() {
   [ "$IDLE_HOURS" -gt 0 ] 2>/dev/null || return 0
   local agents f id entry status sid cwd jsonl age
   agents=$(claude agents --json 2>/dev/null) || return 0
-  for f in "$STATE_DIR"/sessions/retro-* "$STATE_DIR"/sessions/improve; do
+  for f in "$STATE_DIR"/sessions/retro-*; do
     [ -f "$f" ] || continue
     while read -r id; do
       [ -n "$id" ] || continue
@@ -204,7 +193,6 @@ while true; do
       if [ "$stage" = "done" ]; then
         archive "$nr"  # Chats aus dem bisherigen Ablauf, falls noch welche offen sind
         [ -n "$LIVE_UPDATE_DOC" ] && printf '%s\n' "$title" > "$LIVE_DIR/$nr"
-        echo "$nr" > "$STATE_DIR/last-done"
       fi
       if [ "$stage" = "closed" ]; then
         archive "$nr"
@@ -225,25 +213,8 @@ while true; do
         fi ;;
     esac
   done < <(echo "$json" | jq -r '.[] | [.number, .state, (.stateReason // "-" | if . == "" then "-" else . end), .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')
-  # Vorschläge des Verbesserungs-Laufs im Factory-Repo: je neuem PR einmal einen Chat
-  if [ -n "$FACTORY_REPO" ]; then
-    prs=$(gh pr list -R "$FACTORY_REPO" --state open --search "Verbesserung in:title" --json number,title 2>/dev/null) || prs=""
-    while IFS=$'\t' read -r pnr ptitle; do
-      [ -n "$pnr" ] || continue
-      f="$STATE_DIR/improve-prs/$pnr"
-      [ -e "$f" ] && continue
-      touch "$f"
-      if [ "$first" = 1 ]; then log "improve-pr=$pnr schon offen beim Start, nur gemerkt"; continue; fi
-      ld=$(cat "$STATE_DIR/last-done" 2>/dev/null || true)
-      if [ "$ONE_CHAT" = 1 ] && [ -n "$ld" ] && [ -f "$STATE_DIR/sessions/feature-$ld" ]; then
-        improve_event "$pnr" "$ptitle" | feature_event "$ld" "$(cat "$EVENTS_DIR/$ld/.title" 2>/dev/null || echo "Feature #$ld")"
-        continue
-      fi
-      start_chat "improve" "Factory-Verbesserung PR #$pnr" "$(improve_prompt "$pnr" "$ptitle")" || retry_later "$f" "" "improve-pr=$pnr"
-    done < <(echo "${prs:-[]}" | jq -r '.[] | select(.title|startswith("Verbesserung")) | [.number, .title] | @tsv')
-  fi
   [ "$ONE_CHAT" = 1 ] && ensure_features
-  # Ruhende Retro-/Verbesserungs-Chats alle 10 Durchgänge prüfen
+  # Ruhende Retro-Chats alle 10 Durchgänge prüfen
   tick=$(( ${tick:-0} + 1 )); [ $(( tick % 10 )) -eq 1 ] && { reap_idle; [ "$ONE_CHAT" = 1 ] && reap_features; }
   first=0
   sleep "$INTERVAL"

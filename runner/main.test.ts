@@ -139,13 +139,11 @@ test("Nur die erste Abnahme lässt Hinweise für den Bau ungelesen", () => {
   assert.ok(src.includes('if (phase !== "accept" || mode !== "new") setState('), "seenUntil-Regel für die Abnahme fehlt");
 });
 
-test("Verbesserungs-Lauf: Anforderung wird erst nach dem Start gelöscht (Plan 2.2)", () => {
+test("Verbesserungs-Lauf ist entfernt: der Runner kennt weder improve noch improve.sh (software-factory#9)", () => {
   const src = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
-  const body = src.slice(src.indexOf("async function maybeImprove"), src.indexOf("// ---------- Hauptschleife"));
-  const run = body.indexOf('"--entrypoint", "/factory/improve.sh"');
-  const del = body.lastIndexOf("rmSync(requested");
-  assert.ok(run > 0 && del > run, "rmSync(requested) muss nach docker run stehen");
-  assert.ok(body.indexOf("writeFileSync(lastRun") > run, "improve-last erst nach dem Start schreiben");
+  for (const word of ["/factory/improve.sh", "improve-requested", "sf-improve", "improve?:", "factoryRepo", "maybeImprove"]) {
+    assert.ok(!src.includes(word), `${word} steht noch im Runner`);
+  }
 });
 
 test("Gefälschte Marker setzen den Rückgabe-Zähler nicht zurück", () => {
@@ -630,19 +628,37 @@ test("resumeMode: Auftrag bleibt nach der Limit-Pause erhalten", () => {
 });
 
 test("parseMemory liest Spitzenwert und Speichermangel-Abbrüche aus der cgroup (Plan 1.1)", () => {
-  assert.deepEqual(parseMemory("9663676416\n", "low 0\nhigh 0\nmax 12\noom 1\noom_kill 3\noom_group_kill 0\n"), { peakMB: 9216, oomKill: 3 });
-  assert.deepEqual(parseMemory(null, null), { peakMB: null, oomKill: null });
-  assert.deepEqual(parseMemory("kaputt", "oom_group_kill 2\n"), { peakMB: null, oomKill: null });
+  assert.deepEqual(parseMemory("9663676416\n", "low 0\nhigh 0\nmax 12\noom 1\noom_kill 3\noom_group_kill 0\n"), { peakMB: 9216, oomKill: 3, anonPeakMB: null });
+  assert.deepEqual(parseMemory(null, null), { peakMB: null, oomKill: null, anonPeakMB: null });
+  assert.deepEqual(parseMemory("kaputt", "oom_group_kill 2\n"), { peakMB: null, oomKill: null, anonPeakMB: null });
+});
+
+test("parseMemory liest den belegten Speicher ohne Datei-Cache (anon) aus memory.stat", () => {
+  const stat = "anon 3758096384\nfile 5905580032\nkernel 104857600\nanon_thp 0\n";
+  assert.deepEqual(parseMemory("9663676416\n", "oom_kill 1\n", stat), { peakMB: 9216, oomKill: 1, anonPeakMB: 3584 });
+  assert.deepEqual(parseMemory("9663676416\n", "oom_kill 1\n", null), { peakMB: 9216, oomKill: 1, anonPeakMB: null });
+  assert.deepEqual(parseMemory("9663676416\n", "oom_kill 1\n", "file 1\nanon_thp 0\n"), { peakMB: 9216, oomKill: 1, anonPeakMB: null });
 });
 
 test("mergeMemory vermerkt den Zeitpunkt jedes neuen Speichermangel-Abbruchs", () => {
   const a = mergeMemory(null, { peakMB: 100, oomKill: 0 }, "t1");
-  assert.deepEqual(a, { peakMB: 100, oomKill: 0, oomAt: [] });
+  assert.deepEqual(a, { peakMB: 100, oomKill: 0, anonPeakMB: null, oomAt: [] });
   const b = mergeMemory(a, { peakMB: 9216, oomKill: 2 }, "t2");
   assert.deepEqual(b.oomAt, ["t2", "t2"]);
   const c = mergeMemory(b, { peakMB: 9216, oomKill: 2 }, "t3");
   assert.deepEqual(c.oomAt, ["t2", "t2"]);
   assert.deepEqual(mergeMemory(c, { peakMB: 9216, oomKill: 3 }, "t4").oomAt, ["t2", "t2", "t4"]);
+});
+
+test("mergeMemory behält die höchste anon-Abtastung des Laufs", () => {
+  const a = mergeMemory({ peakMB: 9216, oomKill: 0, anonPeakMB: null, oomAt: [] }, { peakMB: 9216, oomKill: 0, anonPeakMB: 3000 }, "t1");
+  assert.equal(a.anonPeakMB, 3000);
+  const b = mergeMemory(a, { peakMB: 9216, oomKill: 0, anonPeakMB: 4700 }, "t2");
+  assert.equal(b.anonPeakMB, 4700);
+  const c = mergeMemory(b, { peakMB: 9216, oomKill: 0, anonPeakMB: 1200 }, "t3");
+  assert.equal(c.anonPeakMB, 4700);
+  assert.equal(mergeMemory(c, { peakMB: 9216, oomKill: 0, anonPeakMB: null }, "t4").anonPeakMB, 4700);
+  assert.equal(mergeMemory(null, { peakMB: 100, oomKill: 0, anonPeakMB: null }, "t5").anonPeakMB, null);
 });
 
 test("previewLink: publicUrl gilt für Platz 1, sonst Domain oder Host mit Port", () => {
