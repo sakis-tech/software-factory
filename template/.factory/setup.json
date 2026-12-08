@@ -1,0 +1,7 @@
+{
+  "_hinweis": "Wird mit /init passend zum Stack ausgefüllt. Die Factory nutzt diese Befehle in jedem Job. Optional: previewPort (Port der App in der Vorschau, ohne Eintrag 3000).",
+  "install": "",
+  "dev": "",
+  "preview": "",
+  "checks": {}
+}
