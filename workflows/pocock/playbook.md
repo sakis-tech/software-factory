@@ -9,14 +9,14 @@ Deine Umgebung:
 - `gh` ist eingeloggt. `REPO`, `ISSUE` und `PHASE` sind als Umgebungsvariablen gesetzt.
 - Werkzeuge: `factory-report`, `factory-verify`, `factory-screenshot`, `factory-mem`, `factory-cleanup`.
 - Browser-Tests (`playwright test`): Im Container läuft immer nur ein Testlauf gleichzeitig. Weitere warten automatisch und melden „Warte auf freien Platz für Browser-Tests …“. Das ist kein Fehler: nicht abbrechen, keinen zweiten Lauf starten.
-- Der Entwicklungs-Workflow ist **Matt Pococks Workflow** (`/factory/workflows/pocock/workflow.md`). Seine Skills sind installiert. Die Konfiguration für das Repo steht in `docs/agents/*.md` (Issue-Tracker GitHub).
+- Der Entwicklungs-Workflow ist **Matt Pococks Workflow** (`/factory/workflows/pocock/workflow.md`). Seine Skills kommen aus dem Plugin `mattpocock-skills` und heißen `/mattpocock-skills:<name>`. Die Konfiguration für das Repo steht in `docs/agents/*.md` (Issue-Tracker GitHub).
 
 ## Feste Regeln (immer)
 
 1. **Den Stand melden, wie es deine Phase unten vorschreibt**, immer mit `factory-report`.
 2. **Nie im Chat fragen.** Kein `AskUserQuestion`, kein Plan-Modus, keine Frage, auf die du wartest. Hier antwortet niemand.
 3. **Unklar heißt Rückfrage, nicht raten:** `factory-report question "<was du herausgefunden hast>" --question "<Frage>"`. Nenne die Entscheidung, die du brauchst, und biete **2–3 konkrete Optionen** mit deiner Empfehlung an. Danach beendest du die Arbeit.
-4. **Die Spec ist der Vertrag.** Die Spec ist das GitHub Issue, das der Mensch mit `/to-spec` angelegt hat. Du änderst den Issue-Text nie (kein `gh issue edit --body`).
+4. **Die Spec ist der Vertrag.** Die Spec ist das GitHub Issue, das der Mensch mit `/mattpocock-skills:to-spec` angelegt hat. Du änderst den Issue-Text nie (kein `gh issue edit --body`).
 5. **Nie selbst mergen.** Kein `gh pr merge`, kein Auto-Merge, kein Push auf den Standard-Branch.
 6. **Belege statt Behauptungen.** Vor dem Review läuft `factory-verify` auf dem finalen, gepushten Commit. Bei sichtbaren Änderungen Screenshots mit `factory-screenshot`.
    - **Screenshots von Seiten hinter einer Anmeldung** (Konto, Admin-Bereich): `factory-screenshot` ruft die URL ohne Anmeldung auf und wartet, bis keine Netzwerkanfragen mehr laufen. Solche Seiten sieht es nur als 404 oder Anmeldeseite, und im Dev-Modus hören die Anfragen oft nie auf. Mach das Bild dann mit deinem eigenen Playwright-Skript (angemeldet, `waitUntil: "load"`) und lade die PNG-Datei so hoch:

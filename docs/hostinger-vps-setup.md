@@ -136,16 +136,18 @@ Klone das Factory-Repo auch lokal, installiere den lokalen Skill `/init` und Mat
 git clone https://github.com/AlexPEClub/software-factory.git
 cd software-factory
 ./scripts/install-local-skills.sh
-claude plugin install mattpocock-skills@claude-plugins-official
+./scripts/install-skills.sh
 ```
+
+`install-skills.sh` installiert Matt Pococks Skills als Plugin `mattpocock-skills` aus Matts eigenem Verzeichnis, festgenagelt auf den geprüften Stand in `skills.json` (derselbe Stand wie auf dem Server). Neue Stände kommen nur über den [Update-Ablauf](skill-update.md).
 
 Danach hast du in jedem Projekt diese Befehle in Claude Code (eine laufende Claude-Code-Sitzung vorher neu starten):
 
 - `/init`: richtet ein Projekt ein (Produktbeschreibung, Stack, Design, Feature-Liste)
-- `/grill-with-docs`: klärt ein Feature mit dir im Interview (Matt Pocock)
-- `/to-spec`: legt daraus die Spec als GitHub Issue mit dem Label `factory` an (Matt Pocock)
+- `/mattpocock-skills:grill-with-docs`: klärt ein Feature mit dir im Interview (Matt Pocock)
+- `/mattpocock-skills:to-spec`: legt daraus die Spec als GitHub Issue mit dem Label `factory` an (Matt Pocock)
 
-Einmal pro Projekt richtest du Matts Skills mit `/setup-matt-pocock-skills` ein (siehe [pocock-workflow.md](pocock-workflow.md), „Projekt einrichten“).
+Einmal pro Projekt richtest du Matts Skills mit `/mattpocock-skills:setup-matt-pocock-skills` ein (siehe [pocock-workflow.md](pocock-workflow.md), „Projekt einrichten“).
 
 `/init` ist eine Verknüpfung auf diesen Ordner. Updates holst du dir mit `git pull` darin. **Verschieb oder lösch den Ordner danach nicht**, sonst findet Claude Code die Skills nicht mehr. Hast du ihn doch verschoben, führ `./scripts/install-local-skills.sh` am neuen Ort einfach noch einmal aus.
 
@@ -191,8 +193,8 @@ Für jedes weitere Projekt wiederholst du einfach einen der beiden Wege. Alle Re
 
 ## 9. Die erste Aufgabe übergeben
 
-1. In Claude Code: `/grill-with-docs`. Claude klärt das Feature im Interview mit dir. Dabei entstehen `GLOSSARY.md` und bei harten Entscheidungen ADRs. Commit und push.
-2. In derselben Sitzung `/to-spec`. Das legt die Spec als GitHub Issue mit dem Label `factory` an. **Die Spec ist der Vertrag:** Die Factory entwickelt genau das, was drinsteht, und ändert sie nie.
+1. In Claude Code: `/mattpocock-skills:grill-with-docs`. Claude klärt das Feature im Interview mit dir. Dabei entstehen `GLOSSARY.md` und bei harten Entscheidungen ADRs. Commit und push.
+2. In derselben Sitzung `/mattpocock-skills:to-spec`. Das legt die Spec als GitHub Issue mit dem Label `factory` an. **Die Spec ist der Vertrag:** Die Factory entwickelt genau das, was drinsteht, und ändert sie nie.
 
 Innerhalb einer Minute übernimmt die Factory. Den Fortschritt siehst du auf dem Board:
 
@@ -286,7 +288,7 @@ Der Standard `maxParallel: 2` passt zum KVM 2: zwei Läufe mit je bis zu 3 GB pl
 
 | Problem | Lösung |
 |---|---|
-| Nichts passiert nach `/to-spec` | `journalctl -u software-factory -f` ansehen. Hat das Issue das Label `factory`? Ist das Repo mit `add-repo.sh` angebunden? |
+| Nichts passiert nach `/mattpocock-skills:to-spec` | `journalctl -u software-factory -f` ansehen. Hat das Issue das Label `factory`? Ist das Repo mit `add-repo.sh` angebunden? |
 | `config:error … Weder CLAUDE_CODE_OAUTH_TOKEN noch ANTHROPIC_API_KEY` | Schritt 4 wiederholen, dann `systemctl restart software-factory` |
 | Beim Token-Einfügen landet ein Teil als Befehl in der Shell | Der Token wurde umgebrochen. `history -c` ausführen (löscht den Rest aus dem Verlauf), dann Schritt 4 mit Strg+D wiederholen |
 | `board:error` in den Logs | `gh auth refresh -s project`, dann `systemctl restart software-factory` |

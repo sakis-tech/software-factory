@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Startet einen Factory-Job: Repo holen, Branch auschecken, Claude Code mit Playbook laufen lassen.
 # Erwartet: REPO, ISSUE, BRANCH, MODEL, WORKFLOW, GH_TOKEN, CLAUDE_CODE_OAUTH_TOKEN (oder ANTHROPIC_API_KEY)
-# und /work/prompt.md (vom Runner geschrieben).
+# und /work/prompt.md (vom Runner geschrieben). FACTORY_SKILLS_DIR: Plugin-Ordner von Matt Pococks Skills (nur lesend
+# eingebunden, Stand in FACTORY_SKILLS_REF).
 set -euo pipefail
 
 log() { echo "[factory] $*"; }
@@ -10,6 +11,10 @@ log() { echo "[factory] $*"; }
 MODEL="${MODEL:-opus}"
 export PHASE="${PHASE:-build}"   # check = prüfen, build = entwickeln, accept = unabhängige Abnahme
 WORKFLOW="${WORKFLOW:-pocock}"
+
+# Ohne Matt Pococks Skills kein Lauf (der Runner prüft das vorher; das hier fängt nur einen falschen Aufruf ab)
+[ -f "${FACTORY_SKILLS_DIR:-/fehlt}/.claude-plugin/plugin.json" ] || { log "Skills fehlen: FACTORY_SKILLS_DIR zeigt auf keinen Plugin-Ordner (${FACTORY_SKILLS_DIR:-leer})"; exit 1; }
+log "Skills: mattpocock-skills, Stand ${FACTORY_SKILLS_REF:-unbekannt}"
 
 gh auth setup-git >/dev/null
 GH_LOGIN=$(gh api user --jq .login)
@@ -112,6 +117,7 @@ run_claude() {
     --append-system-prompt-file "$PLAYBOOK" \
     --add-dir "/factory/workflows" \
     --add-dir "/factory/stacks" \
+    --plugin-dir "$FACTORY_SKILLS_DIR" \
     --model "$MODEL" \
     --dangerously-skip-permissions \
     --output-format stream-json --verbose \
@@ -131,33 +137,33 @@ step_text() { sed -e 's/\$FACTORY_DEFAULT_BRANCH/'"$DEFAULT_BRANCH"'/g' -e 's/\$
 : > /work/claude.jsonl; : > /work/claude.err
 set +e
 if [ "$WORKFLOW" = "pocock" ] && [ "$PHASE" = "build" ]; then
-  # Matt Pococks Skills dürfen nur per /befehl gestartet werden: die Factory ruft sie nacheinander auf, jeder Schritt mit frischem Kontext.
+  # Matt Pococks Skills (Plugin, volle Namen /mattpocock-skills:<skill>) dürfen nur per /befehl gestartet werden: die Factory ruft sie nacheinander auf, jeder Schritt mit frischem Kontext.
   ISSUE_URL="https://github.com/$REPO/issues/$ISSUE"
   CODE=0
   if [ "$MODE" = "new" ] || [ "$MODE" = "retry" ]; then
     SUBS=$(gh issue view "$ISSUE" -R "$REPO" --json subIssues --jq '.subIssues.totalCount' 2>/dev/null || echo 0)
     if [ "${SUBS:-0}" = "0" ]; then
-      log "Schritt 1: /to-tickets"
-      factory-report architecture "Spec wird in Tickets zerlegt (/to-tickets)" >/dev/null
-      run_claude "/to-tickets $ISSUE_URL
+      log "Schritt 1: /mattpocock-skills:to-tickets"
+      factory-report architecture "Spec wird in Tickets zerlegt (/mattpocock-skills:to-tickets)" >/dev/null
+      run_claude "/mattpocock-skills:to-tickets $ISSUE_URL
 
 $(step_text to-tickets)
 
 $(cat /work/prompt.md)"; CODE=$?
     fi
     if [ $CODE -eq 0 ] && ! reported_end; then
-      log "Schritt 2: /implement-spec"
-      factory-report implementing "Tickets werden umgesetzt (/implement-spec)" >/dev/null
-      run_claude "/implement-spec $ISSUE_URL
+      log "Schritt 2: /mattpocock-skills:implement-spec"
+      factory-report implementing "Tickets werden umgesetzt (/mattpocock-skills:implement-spec)" >/dev/null
+      run_claude "/mattpocock-skills:implement-spec $ISSUE_URL
 
 $(step_text implement-spec)
 
 $(cat /work/prompt.md)"; CODE=$?
     fi
   else
-    log "Schritt 2: /implement ($MODE)"
-    factory-report implementing "Befunde bzw. Änderungswunsch werden umgesetzt (/implement)" >/dev/null
-    run_claude "/implement $ISSUE_URL
+    log "Schritt 2: /mattpocock-skills:implement ($MODE)"
+    factory-report implementing "Befunde bzw. Änderungswunsch werden umgesetzt (/mattpocock-skills:implement)" >/dev/null
+    run_claude "/mattpocock-skills:implement $ISSUE_URL
 
 $(step_text implement)
 

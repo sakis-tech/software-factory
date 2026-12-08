@@ -1,4 +1,4 @@
-## Factory-Modus für /implement-spec (gilt zusätzlich zum Skill)
+## Factory-Modus für /mattpocock-skills:implement-spec (gilt zusätzlich zum Skill)
 
 Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Tickets = seine Sub-Issues. Der Integrations-Branch ist `factory/$ISSUE`. Er ist bereits ausgecheckt; lege keinen anderen an.
 
@@ -6,7 +6,7 @@ Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Ticke
    - `git fetch origin`, dann je Ticket `git log origin/factory/$ISSUE --oneline --grep "Merge ticket #<ticket> "`. Gibt es diesen Merge, ist das Ticket fertig.
    - Angefangene Arbeit: `git branch -a --no-merged origin/factory/$ISSUE` (u. a. `ticket/*`, `factory-rettung/*`, `worktree-agent-*`) und die Hinweise unter „Gesicherte Arbeit aus dem vorigen, abgebrochenen Lauf“ im Auftrag. Fertige Ticket-Branches übernimmt zuerst ein Merger, angefangene bekommt ein Teil-Agent zum Weitermachen.
    - Erst dann die übrigen Tickets verteilen. Schlussantwort-Zeile: „Bestand: fertig #…, übernommen #…, neu gebaut #…“.
-2. **Pull Request.** Nach dem ersten Merge eines Tickets `git push -u origin factory/$ISSUE` und einen **Entwurfs-PR** gegen `$FACTORY_DEFAULT_BRANCH` öffnen (Text nach Skill `pr`, mit `Closes #$ISSUE` und je Ticket `Closes #<ticket>`). Gibt es schon einen offenen PR für `factory/$ISSUE`, nutze ihn. Nicht als bereit markieren und keine Tickets von Hand schließen.
+2. **Pull Request.** Nach dem ersten Merge eines Tickets `git push -u origin factory/$ISSUE` und einen **Entwurfs-PR** gegen `$FACTORY_DEFAULT_BRANCH` öffnen (Text nach Skill `mattpocock-skills:pr`, mit `Closes #$ISSUE` und je Ticket `Closes #<ticket>`). Gibt es schon einen offenen PR für `factory/$ISSUE`, nutze ihn. Nicht als bereit markieren und keine Tickets von Hand schließen.
 3. **Tickets bauen.** Je Ticket ein Teil-Agent in eigenem Worktree auf `ticket/<ticket>`, höchstens 2 gleichzeitig (plus ein Merger), weil der Speicher nicht für mehr reicht. Starte das nächste Ticket erst, wenn einer zurück ist.
 4. **Zusammenführen** (Schritt 5 des Skills) immer über einen frischen Merger-Subagent, nie selbst und nie zwei Merger gleichzeitig. Auftrag an den Merger: `git merge --no-ff -m "Merge ticket #<ticket> into factory/$ISSUE" ticket/<ticket>` im Repo-Ordner, Konflikte lösen, Lint, Typecheck und `npx vitest related --run <Dateien aus git diff --name-only HEAD^1 HEAD>`, pushen, dann `factory-cleanup <worktree>`, Worktree und Branch des Tickets entfernen. Kommt ein Teil-Agent ohne Merge zurück, rufst du `factory-cleanup <sein worktree>` selbst auf.
 5. **Abgleich mit den Akzeptanzkriterien**, wenn alle Tickets gemergt sind. Ein frischer Teil-Agent auf `ak-abgleich/$ISSUE` (Commits enden mit `(#$ISSUE)`) liest die Spec und jedes Ticket und ordnet jedes Akzeptanzkriterium bzw. jede User Story einem Test auf `factory/$ISSUE` zu, der genau diesen Satz prüft. Fehlt ein Test oder ist er rot, schreibt er ihn und korrigiert den Code; ein Merger übernimmt den Branch. Genau hinsehen bei:
@@ -16,7 +16,7 @@ Du läufst unbeaufsichtigt in der Software Factory. Spec = das Issue oben, Ticke
    - **Ablehnungsfälle:** Was eine Regel verbietet, wird abgelehnt und hinterlässt nichts.
    - **Verhalten im Betrieb:** wie im Stack-Pack unter „Betriebsverhalten im ausgelieferten Build prüfen“. Dieser Teil-Agent darf dafür die App bauen, weil zu diesem Zeitpunkt kein anderer läuft.
    Schlussantwort-Zeile: „AK-Abgleich: <Anzahl> Kriterien, <Anzahl> Tests ergänzt, <Anzahl> Fehler behoben“.
-6. **Code-Review** (Schritt 7 des Skills, Pflicht, auch nach einem Abbruch): Ist der AK-Abgleich gemergt, rufe den Skill `code-review` über `factory/$ISSUE` seit `origin/$FACTORY_DEFAULT_BRANCH` auf, mit Spec #$ISSUE. Alle Befunde bekommt ein frischer Teil-Agent auf `review/$ISSUE` (Commits enden mit `(#$ISSUE)`); ein Merger übernimmt den Branch. Danach prüfst du nur die behobenen Befunde, kein zweiter breiter Review. Schlussantwort-Zeile: „Code-Review: <Anzahl> Befunde, <Anzahl> behoben“.
+6. **Code-Review** (Schritt 7 des Skills, Pflicht, auch nach einem Abbruch): Ist der AK-Abgleich gemergt, rufe den Skill `mattpocock-skills:code-review` über `factory/$ISSUE` seit `origin/$FACTORY_DEFAULT_BRANCH` auf, mit Spec #$ISSUE. Alle Befunde bekommt ein frischer Teil-Agent auf `review/$ISSUE` (Commits enden mit `(#$ISSUE)`); ein Merger übernimmt den Branch. Danach prüfst du nur die behobenen Befunde, kein zweiter breiter Review. Schlussantwort-Zeile: „Code-Review: <Anzahl> Befunde, <Anzahl> behoben“.
 
 Stack-Regeln: `docs/stack.md` und die Stack-Packs unter `/factory/stacks/`, die dort genannt sind.
 

@@ -19,8 +19,9 @@ Interview the user until you reach a **complete shared understanding**:
 - **No fixed question limit** — stop when you truly understand the project
 
 ## Before Starting
+0. **Matt Pococks Skills must be installed.** Check that `~/.claude/plugins/installed_plugins.json` (or `claude plugin list`) contains `mattpocock-skills@mattpocock`. If not, stop and say: "Matt Pococks Skills fehlen. Führe im Factory-Ordner `./scripts/install-skills.sh` aus und starte danach einen neuen Claude-Code-Chat." → Stop.
 1. Read `docs/briefing.md`. If it contains a real briefing, note what it already answers and ask **only the gaps**. Do not re-ask what the briefing says.
-2. Read `docs/PRD.md`, `docs/stack.md`, `features/INDEX.md`. If the PRD is already filled in (not the template): "Dieses Projekt ist schon initialisiert. Nutze `/grill-with-docs` und danach `/to-spec` für das nächste Feature." → Stop.
+2. Read `docs/PRD.md`, `docs/stack.md`, `features/INDEX.md`. If the PRD is already filled in (not the template): "Dieses Projekt ist schon initialisiert. Nutze `/mattpocock-skills:grill-with-docs` und danach `/mattpocock-skills:to-spec` für das nächste Feature." → Stop.
 3. Write everything in the language of the briefing / the user (German by default).
 
 ## Interview Phase
@@ -74,6 +75,7 @@ After the documents are approved:
    USER pwuser
    ```
 5. **Backend accounts** (e.g. a Supabase project): do not create them yourself. Give the user a short checklist (create project, region `eu-central-1` for EU users, put keys into `.env.local`, never commit secrets) and note in `docs/stack.md` which environment variables the app expects.
+6. **Configure Matt Pococks Skills for this repo:** call the Skill tool with `mattpocock-skills:setup-matt-pocock-skills` (Matt's own step; do not write `docs/agents/*` yourself). Answers: issue tracker **GitHub**; triage labels default, except `ready-for-agent` = **`factory`** (so `/mattpocock-skills:to-spec` sets the factory label); domain docs **single-context**.
 
 ## Checklist Before Completion
 - [ ] Briefing read, only gaps asked
@@ -83,9 +85,10 @@ After the documents are approved:
 - [ ] `.factory/setup.json` filled, all checks pass locally
 - [ ] `.factory/Dockerfile` if the runtime needs it
 - [ ] Backend checklist given to the user if there is a backend
+- [ ] `/mattpocock-skills:setup-matt-pocock-skills` done (`docs/agents/` exists, `ready-for-agent` = `factory`)
 
 ## Handoff
-> "Projekt steht. Nächster Schritt: `/grill-with-docs` für **[erstes Feature]**, danach in derselben Sitzung `/to-spec`."
+> "Projekt steht. Nächster Schritt: `/mattpocock-skills:grill-with-docs` für **[erstes Feature]**, danach in derselben Sitzung `/mattpocock-skills:to-spec`."
 
 ## Git Commit
 ```

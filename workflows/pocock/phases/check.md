@@ -7,9 +7,9 @@ Ziel: eine klare Entscheidung in wenigen Minuten. **Kein Code, keine Commits, ke
 3. Entscheide: **Feature** (neues Verhalten) oder **Bug** (Verhalten weicht vom erwarteten ab).
 
 **Feature**
-- Die Spec ist der Issue-Text selbst, angelegt mit `/to-spec` (Abschnitte Problem Statement, Solution, User Stories, Implementation Decisions, Testing Decisions, Out of Scope).
+- Die Spec ist der Issue-Text selbst, angelegt mit `/mattpocock-skills:to-spec` (Abschnitte Problem Statement, Solution, User Stories, Implementation Decisions, Testing Decisions, Out of Scope).
 - **Keine vollständige Spec** (Abschnitte fehlen, nur eine Idee oder ein Satz) → ablehnen:
-  `factory-report rejected "Für dieses Feature gibt es noch keine vollständige Spec." --question "Bitte kläre das Feature lokal mit /grill-with-docs und leg die Spec mit /to-spec an. Sie bekommt dann automatisch das Label factory."`
+  `factory-report rejected "Für dieses Feature gibt es noch keine vollständige Spec." --question "Bitte kläre das Feature lokal mit /mattpocock-skills:grill-with-docs und leg die Spec mit /mattpocock-skills:to-spec an. Sie bekommt dann automatisch das Label factory."`
 - **Spec vorhanden:** vollständig lesen, dazu `GLOSSARY.md`, `docs/adr/`, `docs/stack.md` und einen Blick in den bestehenden Code. Prüfe:
   - Lassen sich die User Stories eindeutig prüfen?
   - Gibt es Widersprüche in der Spec oder zum bestehenden Code oder zu ADRs?

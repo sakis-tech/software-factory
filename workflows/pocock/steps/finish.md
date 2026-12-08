@@ -13,7 +13,7 @@ Die Umsetzung ist fertig. Jetzt die Belege, dann die Meldung.
    - Reißt ein Test nur im vollen Lauf seine Zeitgrenze oder wird ein Worker per SIGKILL beendet, ist das trotzdem rot, weil die Abnahme auf demselben Container prüft. Scheitert ein Test, den dieser PR nicht berührt, oder ist er einzeln grün, liegt es fast immer an geteilten Daten, an der gewachsenen Test-Datenbank oder an der Zeitgrenze (Stack-Pack, „Jeder Test muss auch in der vollen Suite bestehen“). Behebe die Ursache für alle betroffenen Tests auf einmal, prüfe sie einzeln bzw. als Projekt und starte erst dann das nächste `factory-verify`.
    - Rot: beheben, committen, pushen, erneut `factory-verify` (höchstens drei Runden). Bleibt es rot: `factory-report failed "<was nicht grün wird und warum>"` und beenden.
 6. Bei sichtbaren Änderungen: App starten (`.factory/setup.json` → `dev`, freier Port, als Prozessgruppe nach Regel 7) und Screenshots mit `factory-screenshot`. Den Dev-Server danach stoppen.
-7. PR-Text aktualisieren (Skill `pr`: Summary, Evidence, Merge Danger). Ergänze die Checks aus `/work/verify.md`, die Screenshots und eine Zeile „Spec: #$ISSUE“. Behalte `Closes #…` für Spec und Tickets.
+7. PR-Text aktualisieren (Skill `mattpocock-skills:pr`: Summary, Evidence, Merge Danger). Ergänze die Checks aus `/work/verify.md`, die Screenshots und eine Zeile „Spec: #$ISSUE“. Behalte `Closes #…` für Spec und Tickets.
 8. PR als bereit markieren: `gh pr ready <url>`.
 9. `factory-report built "<1–2 Sätze, was umgesetzt wurde>" --pr <url>` als letzte Handlung.
 

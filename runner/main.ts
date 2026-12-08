@@ -7,7 +7,9 @@ import {
   appendFileSync, closeSync, constants, copyFileSync, existsSync, readdirSync, fchownSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
   rmSync, statSync, writeFileSync, writeSync, chownSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export type Config = {
   repos: string[];
@@ -37,7 +39,7 @@ export type Config = {
 
 type Comment = { author: { login: string } | null; body: string; createdAt: string };
 type Issue = { number: number; title: string; body: string; url: string; labels: { name: string }[]; comments: Comment[]; parent?: { number: number } | null };
-type Container = { name: string; id?: string; repo: string; issue: number; phase: Phase; mode: string; running: boolean; startedAt: string; finishedAt: string; exitCode: number; oomKilled?: boolean };
+type Container = { name: string; id?: string; repo: string; issue: number; phase: Phase; mode: string; running: boolean; startedAt: string; finishedAt: string; exitCode: number; oomKilled?: boolean; skillsRef?: string };
 type Phase = "check" | "build" | "accept";
 type Mode = "new" | "answer" | "change-request" | "retry" | "rework";
 
@@ -210,7 +212,7 @@ export function reworksSinceApproval(issue: Issue): number {
 /** Info-Kommentar eines Agenten ohne Marker (Zerlegung in Tickets aus /to-tickets). Agent und Mensch können denselben
  *  Login haben, deshalb zählt die feste Überschrift: Sonst gilt die Zerlegung im Review als Änderungswunsch. */
 export const isAgentInfoComment = (c: Comment) => c.body.trimStart().startsWith("### 🧩 Zerlegung in Tickets");
-const isHumanNote = (cfg: Config, c: Comment) => !c.body.includes(MARK) && !isAgentInfoComment(c) && isTrusted(cfg, loginOf(c));
+const isHumanNote = (cfg: Config, c: Comment) => !c.body.includes(MARK) && !isAgentInfoComment(c) && !isSkillsNotice(c) && isTrusted(cfg, loginOf(c));
 
 /** Kommentare berechtigter Menschen nach dem letzten Kommentar der Factory. */
 export function humanCommentsSinceFactory(cfg: Config, issue: Issue): Comment[] {
@@ -312,6 +314,169 @@ async function syncBoard(cfg: Config, url: string, status: string, step?: string
   }
 }
 
+// ---------- Skill-Stand (Matt Pococks Plugin, software-factory#10) ----------
+// Es gibt nur einen Stand der Skills: das Plugin mattpocock-skills aus Matts Verzeichnis, festgenagelt auf den
+// geprüften Commit in skills.json (Fork). Vor jedem Lauf prüft der Runner, ob genau dieser Stand installiert ist.
+
+export type SkillsPin = { repo: string; marketplace: string; plugin: string; commit: string; date: string; branch: string; factorySkills: string[] };
+export type SkillsGate =
+  | { ok: true; dir: string; ref: string }
+  | { ok: false; key: string; reason: string; fix: string };
+
+const FACTORY_DIR = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
+export const SKILLS_FIX = `cd ${FACTORY_DIR} && sudo ./scripts/install-skills.sh`;
+
+/**
+ * Darf ein Lauf starten? Liest die Plugin-Metadaten von Claude Code (installed_plugins.json, als Text) und vergleicht
+ * mit dem geprüften Stand. Unlesbare Metadaten oder ein fehlender Ordner zählen als „fehlt“.
+ */
+export function skillsGate(pin: SkillsPin, meta: string | null, dirExists: (p: string) => boolean = existsSync): SkillsGate {
+  const short = (s: string) => s.slice(0, 7);
+  const missing = (extra = ""): SkillsGate => ({
+    ok: false, key: "missing",
+    reason: `Matt Pococks Skills (Plugin \`${pin.plugin}@${pin.marketplace}\`) sind auf dem Server nicht installiert.${extra}`,
+    fix: `Plugin auf den geprüften Stand \`${short(pin.commit)}\` bringen: \`${SKILLS_FIX}\``,
+  });
+  let plugins: Record<string, any[]> = {};
+  try { plugins = JSON.parse(meta ?? "").plugins ?? {}; } catch { return missing(" (Plugin-Metadaten von Claude Code nicht lesbar)"); }
+  if (!plugins || typeof plugins !== "object") return missing(" (Plugin-Metadaten von Claude Code nicht lesbar)");
+  const entries = plugins[`${pin.plugin}@${pin.marketplace}`] ?? [];
+  const entry = entries.find((e) => e?.scope === "user") ?? entries[0];
+  if (!entry) {
+    const other = Object.keys(plugins).find((id) => id.startsWith(`${pin.plugin}@`));
+    return missing(other ? ` Installiert ist nur \`${other}\`${other.endsWith("@claude-plugins-official") ? " aus Anthropics Verzeichnis" : ""}, nicht das Plugin aus Matts Verzeichnis.` : "");
+  }
+  if (typeof entry.installPath !== "string" || !dirExists(entry.installPath)) return missing(" (Plugin-Ordner fehlt)");
+  const sha = typeof entry.gitCommitSha === "string" ? entry.gitCommitSha : "";
+  if (sha !== pin.commit) {
+    return {
+      ok: false, key: `mismatch:${sha || "unbekannt"}`,
+      reason: `Installiert ist ein anderer Stand von Matt Pococks Skills als der geprüfte: installiert \`${sha ? short(sha) : "unbekannt"}\`, geprüft \`${short(pin.commit)}\`.`,
+      fix: `Plugin auf den geprüften Stand bringen: \`${SKILLS_FIX}\`. Soll der neue Stand gelten, läuft dafür der Update-Ablauf (docs/skill-update.md).`,
+    };
+  }
+  return { ok: true, dir: entry.installPath, ref: sha };
+}
+
+/** Geprüfter Stand aus dem Fork (skills.json). Die Server-Config kann ihn nicht überschreiben: Ein Stand wechselt nur per Commit. */
+export function loadSkillsPin(path = join(FACTORY_DIR, "skills.json")): SkillsPin | null {
+  try {
+    const p = JSON.parse(readFileSync(path, "utf8"));
+    return typeof p?.commit === "string" && /^[0-9a-f]{40}$/.test(p.commit) ? p : null;
+  } catch { return null; }
+}
+const pluginsMetaPath = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "plugins", "installed_plugins.json");
+const skillsGateFile = (cfg: Config) => join(cfg.dataDir, "state", "skills-gate.json");
+
+/** Vorab-Prüfung für diesen Durchgang. Hält das Ergebnis für die Statusseite fest und schreibt Wechsel ins Journal. */
+function checkSkills(cfg: Config): SkillsGate {
+  const pin = loadSkillsPin();
+  const gate: SkillsGate = pin ? skillsGate(pin, (() => { try { return readFileSync(pluginsMetaPath(), "utf8"); } catch { return null; } })())
+    : { ok: false, key: "pin", reason: "Der geprüfte Skill-Stand (skills.json im Factory-Ordner) fehlt oder ist ungültig.", fix: `Factory-Ordner auf den Stand von GitHub bringen: \`cd ${FACTORY_DIR} && git status\`` };
+  let prev: any = null;
+  try { prev = JSON.parse(readFileSync(skillsGateFile(cfg), "utf8")); } catch {}
+  const changed = !prev || prev.ok !== gate.ok || (!gate.ok && prev.key !== gate.key) || (gate.ok && prev.ref !== gate.ref);
+  if (changed) {
+    if (gate.ok) log("skills:ok", { ref: gate.ref, dir: gate.dir });
+    else log("skills:blocked", { cause: gate.key, reason: gate.reason });
+    mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
+    writeFileSync(skillsGateFile(cfg), JSON.stringify({ ...gate, pinned: pin?.commit ?? null, since: new Date().toISOString() }));
+  }
+  return gate;
+}
+
+/** Markierung des Hinweis-Kommentars. Bewusst kein Factory-Marker: Der Hinweis ist kein Zustandswechsel und darf eine
+ *  offene Antwort des Menschen nicht „verbrauchen“. */
+const skillsMark = (key: string) => `<!-- sf-skills:${key} -->`;
+export const isSkillsNotice = (c: Comment) => c.body.includes("<!-- sf-skills:");
+
+/** Stopp: je Issue und Ursache einmal ein Kommentar mit Grund und Abhilfe. */
+async function noteSkillsStop(repo: string, issue: Issue, gate: Extract<SkillsGate, { ok: false }>) {
+  const mark = skillsMark(gate.key);
+  if (issue.comments.some((c) => loginOf(c) === FACTORY_LOGIN && c.body.includes(mark))) return;
+  await gh(["issue", "comment", String(issue.number), "-R", repo, "--body-file", "-"],
+    `${mark}\n### 🧰 Factory wartet: Skill-Stand passt nicht\n\n**Grund:** ${gate.reason}\n\n**Abhilfe:** ${gate.fix}\n\n` +
+    `_Solange das nicht stimmt, startet die Factory keinen Lauf. Danach macht sie von selbst weiter, du musst nichts kommentieren. Ein schon laufender Lauf läuft zu Ende._`);
+  issue.comments.push({ author: { login: FACTORY_LOGIN }, body: mark, createdAt: new Date().toISOString() });
+  log("skills:notice", { repo, issue: issue.number, cause: gate.key });
+}
+
+// ---------- Skill-Stand: monatliche Prüfung auf neue Stände ----------
+// Höchstens einmal im Monat fragt der Runner Matts Repo nach dem neuesten Commit. Verglichen wird der Commit, nicht die
+// Versionsnummer (die bleibt oft wochenlang gleich). Es wird nichts installiert; das Ergebnis ist nur ein Hinweis
+// (Statusseite, einmal im Monat eine Chat-Meldung des Wächters). Übernommen wird ein neuer Stand nur über den Update-Ablauf.
+
+export const SKILLS_CHECK_EVERY_MS = 30 * 86400_000;
+export const SKILLS_RETRY_MS = 86400_000;
+export type SkillsUpdate = { sha: string; date: string; ahead: number; affected: boolean; affectedSkills: string[] };
+export type SkillsUpdateState = {
+  pinned?: string; checkedAt?: string; failedAt?: string; error?: string;
+  latest?: { sha: string; date: string }; ahead?: number; affected?: boolean; affectedSkills?: string[];
+  /** Hinweis für den Wächter: neuer Stand, noch nicht gemeldet (er meldet jede sha höchstens einmal) */
+  notice?: SkillsUpdate & { at: string } | null; reportedSha?: string; reportedAt?: string;
+};
+
+/** Ist eine Prüfung fällig? Höchstens einmal im Monat; nach einem Fehlschlag am Folgetag; nach einem neuen geprüften Stand sofort. */
+export function skillsUpdateDue(state: SkillsUpdateState | null, pin: SkillsPin, now = Date.now()): boolean {
+  if (!state || state.pinned !== pin.commit) return true;
+  const checked = Date.parse(state.checkedAt ?? "") || 0;
+  const failed = Date.parse(state.failedAt ?? "") || 0;
+  if (failed > checked) return now - failed >= SKILLS_RETRY_MS;
+  return now - checked >= SKILLS_CHECK_EVERY_MS;
+}
+
+export type SkillsCheckOutcome =
+  | { ok: true; latest: { sha: string; date: string }; compare: { ahead_by?: number; files?: { filename?: string; previous_filename?: string }[] } }
+  | { ok: false; error: string };
+
+/** Neuer Zustand nach einer Prüfung: neu? (Commits seit dem geprüften Stand) betroffen? (Factory-Skills geändert) melden? */
+export function skillsUpdateNext(state: SkillsUpdateState | null, pin: SkillsPin, outcome: SkillsCheckOutcome, now = Date.now()): SkillsUpdateState {
+  const at = new Date(now).toISOString();
+  const base: SkillsUpdateState = { ...(state ?? {}), notice: null };
+  if (state?.pinned !== pin.commit) { delete base.latest; delete base.ahead; delete base.affected; delete base.affectedSkills; delete base.checkedAt; }
+  if (!outcome.ok) return { ...base, pinned: pin.commit, failedAt: at, error: outcome.error.slice(0, 300) };
+  const ahead = Math.max(0, Number(outcome.compare.ahead_by) || 0);
+  const names = new Set<string>();
+  for (const f of outcome.compare.files ?? []) {
+    for (const path of [f.filename, f.previous_filename]) {
+      const m = path?.match(/^skills\/[^/]+\/([^/]+)\//);
+      if (m && pin.factorySkills.includes(m[1])) names.add(m[1]);
+    }
+  }
+  const affectedSkills = [...names].sort();
+  const next: SkillsUpdateState = { ...base, pinned: pin.commit, checkedAt: at, latest: outcome.latest, ahead, affected: affectedSkills.length > 0, affectedSkills };
+  delete next.failedAt; delete next.error;
+  const reportedLongAgo = !state?.reportedAt || now - Date.parse(state.reportedAt) >= SKILLS_CHECK_EVERY_MS - SKILLS_RETRY_MS;
+  if (ahead > 0 && outcome.latest.sha !== state?.reportedSha && reportedLongAgo) {
+    next.notice = { sha: outcome.latest.sha, date: outcome.latest.date, ahead, affected: next.affected!, affectedSkills, at };
+    next.reportedSha = outcome.latest.sha; next.reportedAt = at;
+  }
+  return next;
+}
+
+const skillsUpdateFile = (cfg: Config) => join(cfg.dataDir, "state", "skills-update.json");
+/** Monatliche Prüfung (fällig?) mit GitHub. Fehler blockieren nichts: neuer Versuch am Folgetag. */
+async function checkSkillsUpdate(cfg: Config) {
+  const pin = loadSkillsPin();
+  if (!pin) return;
+  let state: SkillsUpdateState | null = null;
+  try { state = JSON.parse(readFileSync(skillsUpdateFile(cfg), "utf8")); } catch {}
+  if (!skillsUpdateDue(state, pin)) return;
+  let outcome: SkillsCheckOutcome;
+  try {
+    const head = JSON.parse(await run(["gh", "api", `repos/${pin.repo}/commits/${pin.branch}`, "--jq", "{sha: .sha, date: .commit.committer.date}"], { timeoutMs: 60_000 }));
+    const cmp = head.sha === pin.commit ? { ahead_by: 0, files: [] }
+      : JSON.parse(await run(["gh", "api", `repos/${pin.repo}/compare/${pin.commit}...${head.sha}`, "--jq", "{ahead_by: .ahead_by, files: [.files[]? | {filename, previous_filename}]}"], { timeoutMs: 60_000 }));
+    outcome = { ok: true, latest: { sha: head.sha, date: head.date }, compare: cmp };
+  } catch (e) { outcome = { ok: false, error: String(e) }; }
+  const next = skillsUpdateNext(state, pin, outcome);
+  mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
+  writeFileSync(skillsUpdateFile(cfg), JSON.stringify(next, null, 2));
+  log(outcome.ok ? "skills:checked" : "skills:check-failed", outcome.ok
+    ? { latest: next.latest?.sha, ahead: next.ahead, affected: next.affected, affectedSkills: next.affectedSkills, notice: !!next.notice }
+    : { error: next.error });
+}
+
 // ---------- Jobs ----------
 
 const containerName = (repo: string, n: number) => `sf-${repo.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}-${n}`;
@@ -400,6 +565,7 @@ async function listContainers(): Promise<Container[]> {
       repo: info.Config.Labels["sf.repo"], issue: Number(info.Config.Labels["sf.issue"]),
       phase: (info.Config.Labels["sf.phase"] ?? "build") as Phase,
       mode: info.Config.Labels["sf.mode"] ?? "new",
+      skillsRef: info.Config.Labels["sf.skillsRef"] || undefined,
       finishedAt: info.State.FinishedAt,
       running: info.State.Running, startedAt: info.State.StartedAt, exitCode: info.State.ExitCode,
     });
@@ -460,7 +626,7 @@ async function imageFor(cfg: Config, repo: string): Promise<string> {
   return tag;
 }
 
-async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mode: Mode, prUrl?: string, extra?: string) {
+async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: string, issue: Issue, phase: Phase, mode: Mode, prUrl?: string, extra?: string) {
   const name = containerName(repo, issue.number);
   const dir = jobDir(cfg, repo, issue.number);
   mkdirSync(dir, { recursive: true });
@@ -502,6 +668,7 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
   await docker([
     "run", "-d", "--name", name,
     "--label", "software-factory=1", "--label", `sf.repo=${repo}`, "--label", `sf.issue=${issue.number}`, "--label", `sf.phase=${phase}`, "--label", `sf.mode=${mode}`,
+    "--label", `sf.skillsRef=${skills.ref}`,
     ...agentLimits(cfg),
     "-e", `REPO=${repo}`, "-e", `ISSUE=${issue.number}`, "-e", `BRANCH=factory/${issue.number}`,
     "-e", `MODEL=${cfg.model}`, "-e", `WORKFLOW=${cfg.workflow}`, "-e", `PHASE=${phase}`, "-e", `MODE=${mode}`,
@@ -510,12 +677,14 @@ async function launch(cfg: Config, repo: string, issue: Issue, phase: Phase, mod
     "-e", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0",
     ...e2eEnv(cfg),
     "-v", `${dir}:/work`, ...scenarioMount,
+    // Matt Pococks Skills: der Plugin-Ordner des geprüften Stands, nur lesend; der Pfad nennt den Stand
+    "-v", `${skills.dir}:/factory/skills/${skills.ref}:ro`, "-e", `FACTORY_SKILLS_DIR=/factory/skills/${skills.ref}`, "-e", `FACTORY_SKILLS_REF=${skills.ref}`,
     await imageFor(cfg, repo),
   ], { GH_TOKEN: ghToken });
   // Erst nach dem Start festhalten: Scheitert der Start, bleiben die Hinweise für den nächsten Versuch ungelesen.
   // Eine Abnahme, die auf einen Kommentar hin neu startet (Antwort, neuer Versuch), hat ihn verbraucht.
   if (phase !== "accept" || mode !== "new") setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), seenUntil: latestCommentAt(issue) });
-  log("job:started", { repo, issue: issue.number, phase, mode, container: name });
+  log("job:started", { repo, issue: issue.number, phase, mode, container: name, skillsRef: skills.ref });
 }
 
 /** Nach einem Bau-Lauf: Sind die Pflicht-Checks auf genau dem gepushten Stand grün und ist die Spec unverändert? */
@@ -796,7 +965,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   log("job:finished", {
     repo: c.repo, issue: c.issue, phase: c.phase, exitCode: c.exitCode, status: metricStatus, problem,
     minutes: result.duration_ms ? Math.round(result.duration_ms / 60000) : null,
-    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null,
+    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, skillsRef: c.skillsRef ?? null,
   });
   const errTail = redact(readJobFile(join(dir, "claude.err"), 1500) ?? "");
   const seconds = Math.max(0, Math.round((Date.parse(c.finishedAt) - Date.parse(c.startedAt)) / 1000));
@@ -851,7 +1020,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode, exitCode: c.exitCode,
       status: metricStatus, problem, reported: status,
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
-      turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail,
+      turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail, skillsRef: c.skillsRef ?? null,
       memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }
@@ -860,7 +1029,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
     status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
-    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model,
+    turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model, skillsRef: c.skillsRef ?? null,
     memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
   }) + "\n");
 
@@ -1006,7 +1175,7 @@ async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean
   return false;
 }
 
-async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }, limitPaused = false) {
+async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }, limitPaused: boolean, skills: SkillsGate) {
   // limitPaused kann in diesem Durchlauf gesetzt werden (Vorsorge), deshalb änderbar
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
     // Sub-Issues (z. B. Tickets aus /to-tickets) sind Teil ihrer Spec und keine eigenen Aufgaben
@@ -1104,16 +1273,19 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     }
     // Ein gemeinsamer Platz-Pool für alle Phasen. Ohne freien Platz bleibt das Issue in seinem Status und kommt beim nächsten Durchlauf dran.
     if (slots.free <= 0) continue;
+    // Vorab-Prüfung (alle Phasen): ohne den geprüften Skill-Stand startet kein Lauf. Das Issue bleibt in seinem Status
+    // und startet von selbst, sobald der Stand wieder stimmt.
+    if (!skills.ok) { await noteSkillsStop(repo, issue, skills); continue; }
     if (lost && !(await lostJob(cfg, repo, issue))) continue;
 
     if (phase === "accept") {
       if (!prUrl) prUrl = (await findPr(repo, issue.number, "open"))?.url;
       const reworks = reworksSinceApproval(issue);
       const last = reworks >= cfg.maxReworks;
-      await launch(cfg, repo, issue, "accept", mode, prUrl,
+      await launch(cfg, skills, repo, issue, "accept", mode, prUrl,
         `Abnahme-Runde: ${reworks + 1}${last ? " (letzte Runde: keine Rückgabe mehr. Bestanden → accepted, sonst unresolved)" : ""}`);
     } else {
-      await launch(cfg, repo, issue, phase, mode, prUrl, current === "paused"
+      await launch(cfg, skills, repo, issue, phase, mode, prUrl, current === "paused"
         ? "Fortsetzung nach einer Pause wegen des Nutzungslimits von Claude. Kein Fehler im Code: Mach genau dort weiter, wo der letzte Lauf aufgehört hat. Übernimm gesicherte Arbeit (Liste in diesem Prompt, falls vorhanden), baue fertige Tickets nicht neu."
         : undefined);
     }
@@ -1123,7 +1295,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
   await syncPreviews(cfg, repo, issues).catch((e) => log("preview:error", { repo, error: String(e) }));
 }
 
-async function tick(cfg: Config) {
+async function tick(cfg: Config, skills: SkillsGate = checkSkills(cfg)) {
   pruneArchive(cfg);
   let containers = await listContainers();
 
@@ -1162,9 +1334,11 @@ async function tick(cfg: Config) {
 
   // Ein fehlerhaftes Repo darf die anderen nicht blockieren
   for (const repo of cfg.repos) {
-    try { await tickRepo(cfg, repo, containers, slots, limitPaused); }
+    try { await tickRepo(cfg, repo, containers, slots, limitPaused, skills); }
     catch (e) { log("repo:error", { repo, error: String(e) }); }
   }
+  // Höchstens einmal im Monat: gibt es einen neueren Skill-Stand? Nur ein Hinweis, blockiert nichts.
+  await checkSkillsUpdate(cfg).catch((e) => log("skills:check-failed", { error: String(e) }));
 }
 
 async function main() {

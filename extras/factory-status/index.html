@@ -125,7 +125,7 @@ a { color: var(--wait); }
       <div><h1 id="title">Lade …</h1><p id="detail"></p></div>
     </section>
     <section class="card"><h2>Heute</h2><div class="stats" id="today"></div></section>
-    <section class="card"><h2>Dienste</h2><div class="svc" id="services"></div><p class="meta" id="meta" style="margin-top:6px"></p></section>
+    <section class="card"><h2>Dienste</h2><div class="svc" id="services"></div><p class="meta" id="meta" style="margin-top:6px"></p><p class="meta" id="skills" style="margin-top:4px"></p></section>
   </div>
 
   <div class="cols">
@@ -202,6 +202,8 @@ function render(d) {
     $("bar").style.width = pct + "%";
     $("barWrap").className = "bar " + (pct > 85 ? "warn" : "ok");
   }
+
+  $("skills").textContent = d.skills || "";
 
   // Claude-Limits: Auslastung und Rücksetzzeit beider Fenster
   const L = d.limits;

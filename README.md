@@ -12,9 +12,9 @@ Eine Software Factory mit Claude Code, die rund um die Uhr auf deinem eigenen Se
 
 **Du entscheidest, was gebaut wird. Die Factory baut es.**
 
-1. Du klärst lokal mit Claude Code ein Feature im Interview (`/grill-with-docs`, Matt Pocock).
-2. In derselben Sitzung legt `/to-spec` die Spec als GitHub Issue mit dem Label `factory` an. Die Spec ist der Vertrag.
-3. Ein Agent auf deinem Server prüft die Spec und schreibt Testszenarien. Ein zweiter Agent entwickelt: Tickets (`/to-tickets`), Umsetzung mit Teil-Agenten (`/implement-spec`), Abgleich mit den Akzeptanzkriterien, Code-Review, Pflicht-Checks, Pull Request mit Belegen (Checks, Screenshots, getroffene Annahmen). Ein dritter, unabhängiger Agent nimmt das Ergebnis mit den Testszenarien ab, die der Entwickler nie gesehen hat. Ist etwas unklar, fragt die Factory im Issue nach und macht weiter, sobald du antwortest.
+1. Du klärst lokal mit Claude Code ein Feature im Interview (`/mattpocock-skills:grill-with-docs`, Matt Pocock).
+2. In derselben Sitzung legt `/mattpocock-skills:to-spec` die Spec als GitHub Issue mit dem Label `factory` an. Die Spec ist der Vertrag.
+3. Ein Agent auf deinem Server prüft die Spec und schreibt Testszenarien. Ein zweiter Agent entwickelt: Tickets (`/mattpocock-skills:to-tickets`), Umsetzung mit Teil-Agenten (`/mattpocock-skills:implement-spec`), Abgleich mit den Akzeptanzkriterien, Code-Review, Pflicht-Checks, Pull Request mit Belegen (Checks, Screenshots, getroffene Annahmen). Ein dritter, unabhängiger Agent nimmt das Ergebnis mit den Testszenarien ab, die der Entwickler nie gesehen hat. Ist etwas unklar, fragt die Factory im Issue nach und macht weiter, sobald du antwortest.
 4. Du prüfst den Pull Request und mergst. **Gemergt wird immer von dir.**
 
 Bugs gehen auch ohne Spec: Issue mit Label `factory` anlegen und beschreiben, was falsch ist und was du erwartest.
@@ -51,7 +51,7 @@ Eigener Docker-Container pro Issue
   - `workflows/pocock/steps/`: Zusatz-Anweisungen je Bau-Schritt
   - `workflows/pocock/helfer.md`: ein Zettel mit allen Regeln für Teil-Agenten; jeder Auftrag an einen Teil-Agenten verweist darauf
   - `stacks/`: Regeln für einen bestimmten Stack (z. B. `nextjs`, `supabase`). Welche gelten, steht in `docs/stack.md` des Projekts.
-- **Lokaler Skill** (`local-skills/init`): Projekt aufsetzen inkl. Stack. Einmal pro Rechner installieren: `./scripts/install-local-skills.sh`. Für die Specs dazu Matt Pococks Skills (`claude plugin install mattpocock-skills@claude-plugins-official`).
+- **Lokaler Skill** (`local-skills/init`): Projekt aufsetzen inkl. Stack. Einmal pro Rechner installieren: `./scripts/install-local-skills.sh`. Für die Specs dazu Matt Pococks Skills: `./scripts/install-skills.sh` (siehe „Matt Pococks Skills: ein festgenagelter Stand“).
 - **Projekt-Vorlage**: [factory-template](https://github.com/AlexPEClub/factory-template), stack-unabhängig. Neues Projekt: `./scripts/new-project.sh mein-projekt`.
 
 ## Voraussetzungen
@@ -73,7 +73,7 @@ Danach:
 2. **GitHub-Login** auf dem Server: `gh auth login -s project`
 3. **Factory starten:** `systemctl restart software-factory`
 4. **Auf deinem Rechner:** `./scripts/install-local-skills.sh`, dann `FACTORY_SERVER=root@DEINE-IP ./scripts/new-project.sh mein-projekt`. Legt das Repo aus der Vorlage an und bindet es samt Labels und Kanban-Board an die Factory an. Ein bestehendes Repo bindest du stattdessen auf dem Server mit `./scripts/add-repo.sh dein-name/dein-repo` an.
-5. Im Projekt: Briefing in `docs/briefing.md` → `/init` → einmal `/setup-matt-pocock-skills` (siehe [docs/pocock-workflow.md](docs/pocock-workflow.md)) → pro Feature `/grill-with-docs` → `/to-spec`
+5. Im Projekt: Briefing in `docs/briefing.md` → `/init` → einmal `/mattpocock-skills:setup-matt-pocock-skills` (siehe [docs/pocock-workflow.md](docs/pocock-workflow.md)) → pro Feature `/mattpocock-skills:grill-with-docs` → `/mattpocock-skills:to-spec`
 
 Die ausführliche Schritt-für-Schritt-Anleitung (inkl. Server bei Hostinger): [docs/hostinger-vps-setup.md](docs/hostinger-vps-setup.md).
 
@@ -112,7 +112,7 @@ Das Speicherlimit eines laufenden Containers lässt sich ohne Neustart anheben: 
 
 Teil-Agenten starten ihre Browser-Tests gern gleichzeitig. Jeder Lauf bringt einen eigenen Dev-Server und mehrere Browser mit, zusammen reicht der Speicher des Containers dann nicht. Deshalb läuft im Job-Container immer nur eine feste Zahl an Testläufen gleichzeitig. Jeder weitere wartet und meldet „Warte auf freien Platz für Browser-Tests …“.
 
-Die Warteschlange deckt nur Browser-Tests ab. App-Bau (`npm run build`) und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/implement-spec` höchstens 2 Teil-Agenten gleichzeitig. Sie prüfen nur, was ihr Ticket berührt. Der Merger prüft nach jedem Merge Lint, Typecheck und die betroffenen Tests (`vitest related`). Bau und volle Suite laufen einmal im Abschluss-Schritt über `factory-verify` (bei PROJ-28 kostete die volle Suite je Merge 8–9 Minuten, zusammen über eine Stunde). Teil-Agenten schreiben Dateien mit Write/Edit und bleiben in ihrem Worktree. Sonst lehnt der Worktree-Schutz von Claude Code den Befehl ab (PROJ-28: 42 abgelehnte Befehle). Belegt bei PROJ-10 (2026-12-03): 4 Teil-Agenten parallel, 18 Prozesse wegen Speichermangel beendet.
+Die Warteschlange deckt nur Browser-Tests ab. App-Bau (`npm run build`) und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/mattpocock-skills:implement-spec` höchstens 2 Teil-Agenten gleichzeitig. Sie prüfen nur, was ihr Ticket berührt. Der Merger prüft nach jedem Merge Lint, Typecheck und die betroffenen Tests (`vitest related`). Bau und volle Suite laufen einmal im Abschluss-Schritt über `factory-verify` (bei PROJ-28 kostete die volle Suite je Merge 8–9 Minuten, zusammen über eine Stunde). Teil-Agenten schreiben Dateien mit Write/Edit und bleiben in ihrem Worktree. Sonst lehnt der Worktree-Schutz von Claude Code den Befehl ab (PROJ-28: 42 abgelehnte Befehle). Belegt bei PROJ-10 (2026-12-03): 4 Teil-Agenten parallel, 18 Prozesse wegen Speichermangel beendet.
 
 Die Zahlen stehen in `/etc/software-factory/config.json` und gelten ab dem nächsten gestarteten Lauf:
 
@@ -159,7 +159,7 @@ Eine Wartegrenze (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) löst das nicht: Sie w
 Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
 
 - Jeder Endstand (`approved`, `question`, `rejected`, `built`, `accepted`, `rework`, `unresolved`, `failed`) schließt den laufenden Schritt.
-- Schritte ohne eigenen Endstand (`/to-tickets`, `/implement-spec`, `/implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug nimmt die Meldung nur an, wenn nachweislich alles auf GitHub liegt: richtiger Branch ausgecheckt, keine Worktrees von Teil-Agenten mehr, keine uncommitteten Änderungen, kein Branch mit Commits, die im Integrations-Branch fehlen, nichts ungepusht. Sonst nennt es den Grund und was zu tun ist.
+- Schritte ohne eigenen Endstand (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug nimmt die Meldung nur an, wenn nachweislich alles auf GitHub liegt: richtiger Branch ausgecheckt, keine Worktrees von Teil-Agenten mehr, keine uncommitteten Änderungen, kein Branch mit Commits, die im Integrations-Branch fehlen, nichts ungepusht. Sonst nennt es den Grund und was zu tun ist.
 - `image/step.sh` startet jeden Claude-Code-Aufruf. Läuft er 3 Minuten nach einer solchen Meldung noch, beendet das Skript ihn und wertet den Schritt als erfolgreich. Ohne Meldung fasst es nichts an: Ein Agent, der noch arbeitet, wird nie auf Verdacht gestoppt.
 
 Was das nicht abdeckt: Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung. Dann greift wie bisher `jobTimeoutMinutes`.
@@ -197,7 +197,18 @@ Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochen
 
 **Vorsorge.** Ab 90 % Auslastung des 5-Stunden-Fensters startet kein neuer Lauf (Prüfung, Bau, Abnahme); ein laufender läuft zu Ende (beim Bau mit allen Schritten: Tickets, Umsetzung, Abschluss). Die Factory wartet die Rücksetzung ab, damit der nächste Schritt nicht mittendrin abgeschnitten wird. Ohne Issue-Kommentar (ein Factory-Kommentar würde außerdem eine noch offene Antwort des Menschen überdecken); die Statusseite zeigt „Wartet auf Limit-Rücksetzung“ und die Balken beider Limits.
 
-## Nach jedem Feature: /retro
+## Matt Pococks Skills: ein festgenagelter Stand
+
+Es gibt genau einen Stand von Matt Pococks Skills, für Chats und Factory-Läufe: das Plugin `mattpocock-skills` aus Matts eigenem Verzeichnis (`mattpocock/skills`, Marketplace `mattpocock`). Die Befehle heißen überall `/mattpocock-skills:<name>`.
+
+- **Geprüfter Stand:** Commit in [`skills.json`](skills.json) (mit Datum und der Liste der Skills, die die Factory aufruft). Er wechselt nur per Commit im Fork; die Server-Config kann ihn nicht überschreiben. Rückweg je Stand: `git revert`.
+- **Installation:** `scripts/install-skills.sh` (ruft `setup.sh` und `factory-rollout` auf) installiert das Plugin aus Matts Verzeichnis auf genau diesen Commit (Verzeichnis mit fester Ref, eine Aktualisierung verschiebt ihn nicht) und entfernt das gleichnamige Plugin aus Anthropics Verzeichnis.
+- **Im Lauf:** Das Image enthält keine Skills. Der Runner bindet den Plugin-Ordner des Servers nur lesend unter `/factory/skills/<commit>` ein, das Startskript lädt ihn mit `--plugin-dir`. `job:started`, `runs/*.json` und `metrics.jsonl` haben das Feld `skillsRef`.
+- **Vorab-Prüfung:** Vor jedem Lauf (Prüfung, Bau, Abnahme) prüft der Runner die Plugin-Metadaten von Claude Code (`~/.claude/plugins/installed_plugins.json`). Fehlt das Plugin oder ist ein anderer Commit installiert, startet kein Lauf: einmal je Issue und Ursache ein Kommentar mit Grund und Abhilfe (`cd /opt/software-factory && sudo ./scripts/install-skills.sh`), Journal-Ereignis `skills:blocked`, Statusseite rot (`state/skills-gate.json`). Ein laufender Lauf läuft zu Ende; stimmt der Stand wieder, geht es von selbst weiter. Der Kommentar trägt keinen Factory-Marker und zählt nicht als Hinweis des Menschen.
+- **Monatlicher Hinweis:** Höchstens einmal im Monat fragt der Runner Matts Repo nach dem neuesten Commit (`gh api`, Commit statt Versionsnummer), zählt die Änderungen und prüft, ob Factory-Skills betroffen sind (`state/skills-update.json`). Bei einem GitHub-Fehler am Folgetag neu. Es wird nichts installiert. Die Statusseite zeigt „Skills: geprüfter Stand vom …“ und gegebenenfalls „neuer Stand … verfügbar“; der Wächter meldet jeden neuen Stand einmal im Chat.
+- **Update:** Sagt der Mensch „aktualisieren“, läuft der Update-Ablauf wie ein Feature: [docs/skill-update.md](docs/skill-update.md).
+
+## Nach jedem Feature: /mattpocock-skills:retro
 
 Die Retro ist der einzige Weg, wie die Factory nach einem Feature verbessert wird (den früheren Verbesserungs-Lauf mit `factory-improve` gibt es nicht mehr).
 

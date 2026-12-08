@@ -46,6 +46,50 @@ def limits():
         return None
 
 
+FACTORY_DIR = Path(os.environ.get("FACTORY_DIR", "/opt/software-factory"))
+
+
+def skills():
+    """Skill-Stand: geprüfter Stand (skills.json im Fork), Vorab-Prüfung und monatliche Prüfung (beide vom Runner)."""
+    out = {"pinned": None, "gate": None, "update": None}
+    try:
+        p = json.loads((FACTORY_DIR / "skills.json").read_text())
+        out["pinned"] = {"commit": p.get("commit", ""), "date": p.get("date", "")}
+    except Exception:
+        pass
+    try:
+        out["gate"] = json.loads((DATA / "state" / "skills-gate.json").read_text())
+    except Exception:
+        pass
+    try:
+        u = json.loads((DATA / "state" / "skills-update.json").read_text())
+        if out["pinned"] and u.get("pinned") == out["pinned"]["commit"]:
+            out["update"] = {k: u.get(k) for k in ("checkedAt", "failedAt", "latest", "ahead", "affected", "affectedSkills")}
+    except Exception:
+        pass
+    return out
+
+
+def skills_line(sk):
+    """Eine Zeile für die Statusseite, nur ein Hinweis (die Ampel ändert sich dadurch nicht)."""
+    pin = sk.get("pinned")
+    if not pin:
+        return "Skills: geprüfter Stand unbekannt (skills.json fehlt)"
+    def de(d):
+        try:
+            return datetime.fromisoformat(str(d).replace("Z", "+00:00")).strftime("%d.%m.%Y")
+        except Exception:
+            return str(d or "?")
+    line = f"Skills: geprüfter Stand vom {de(pin['date'])} ({pin['commit'][:7]})"
+    u = sk.get("update") or {}
+    if u.get("ahead"):
+        betroffen = "ja (" + ", ".join(u.get("affectedSkills") or []) + ")" if u.get("affected") else "nein"
+        line += f" · neuer Stand vom {de((u.get('latest') or {}).get('date'))} verfügbar ({u['ahead']} Änderungen, Factory-Skills betroffen: {betroffen})"
+    elif u.get("checkedAt"):
+        line += f" · aktuell (geprüft am {de(u['checkedAt'])})"
+    return line
+
+
 NEEDS_HUMAN = {"question", "rejected", "review", "failed"}
 
 
@@ -516,9 +560,16 @@ def build_status():
     gh_errors = [e for e in events if e["event"] == "repo:error" and e["ts"] and t - e["ts"] < 5 * 60]
     waiting = [i for i in iss if i["stage"] in NEEDS_HUMAN]
 
+    sk = skills()
+    gate = sk.get("gate") or {}
+
     level, title, detail = "ok", "", ""
     if not runner["active"]:
         level, title, detail = "bad", "Factory läuft nicht", "Der Dienst software-factory ist gestoppt oder abgestürzt."
+    elif gate.get("ok") is False:
+        level, title = "bad", "Skill-Stand passt nicht"
+        detail = (str(gate.get("reason", "")) + " Es startet kein neuer Lauf" + (", der laufende läuft zu Ende" if running else "") +
+                  ". Abhilfe: " + str(gate.get("fix", "")).replace("`", ""))
     elif running:
         j = running[0]
         quiet = t - (j["lastSign"] or j["started"] or t)
@@ -580,6 +631,7 @@ def build_status():
         "timeline": timeline(events), "today": today_metrics(),
         "limits": limits(), "limitPause": limit_pause(),
         "project": cfg.get("project"),
+        "skills": skills_line(sk),
     }
 
 

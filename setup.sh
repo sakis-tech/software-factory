@@ -60,6 +60,11 @@ say "Job-Image bauen (dauert beim ersten Mal ein paar Minuten)"
 docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null
 echo "  ✓ software-factory-job:latest"
 
+say "Matt Pococks Skills (Plugin auf dem geprüften Stand aus skills.json)"
+# Eine Quelle für Chats und Bauten: der Runner bindet diesen Plugin-Ordner nur lesend in jeden Lauf ein
+SKILLS_OK=1
+./scripts/install-skills.sh || SKILLS_OK=0
+
 say "Befehle factory-stats und factory-measure einrichten"
 for t in stats measure; do
   printf '#!/bin/sh\nexec /root/.bun/bin/bun %s/scripts/factory-%s.ts "$@"\n' "$FACTORY_DIR" "$t" > /usr/local/bin/factory-$t
@@ -68,7 +73,7 @@ done
 # Den Verbesserungs-Lauf gibt es nicht mehr (die Retro nach jedem Merge übernimmt das): Überbleibsel wegräumen
 rm -f /usr/local/bin/factory-improve /var/lib/software-factory/improve-requested /var/lib/software-factory/improve-last
 rm -rf /var/lib/software-factory/improve-work
-printf '#!/bin/sh\n# Neue Version der Factory übernehmen (z. B. nach dem Merge eines Retro-PRs im Fork)\nset -e\ncd %s && git pull --ff-only && docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null && systemctl restart software-factory && echo "Factory aktualisiert: $(git log -1 --format=%%s)"\n' "$FACTORY_DIR" > /usr/local/bin/factory-rollout
+printf '#!/bin/sh\n# Neue Version der Factory übernehmen (z. B. nach dem Merge eines Retro-PRs im Fork). Nur, wenn kein Bau läuft.\nset -e\ncd %s && git pull --ff-only && { [ ! -x scripts/install-skills.sh ] || ./scripts/install-skills.sh; } && docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null && systemctl restart software-factory && echo "Factory aktualisiert: $(git log -1 --format=%%s)"\n' "$FACTORY_DIR" > /usr/local/bin/factory-rollout
 chmod +x /usr/local/bin/factory-rollout
 
 say "Runner als Dienst einrichten"
@@ -80,6 +85,7 @@ systemctl enable software-factory >/dev/null 2>&1
 MISSING=()
 grep -qE '^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=.' "$CONF_DIR/secrets.env" || MISSING+=("Claude-Login: Token in $CONF_DIR/secrets.env (siehe Anleitung)")
 gh auth status >/dev/null 2>&1 || MISSING+=("GitHub-Login: gh auth login -s project")
+[ "$SKILLS_OK" = 1 ] || MISSING+=("Matt Pococks Skills: Claude Code installieren (curl -fsSL https://claude.ai/install.sh | bash), dann ./scripts/install-skills.sh")
 jq -e '.repos | map(select(. != "DEIN-GITHUB-NAME/dein-repo")) | length > 0' "$CONF_DIR/config.json" >/dev/null || MISSING+=("Repo anbinden: ./scripts/add-repo.sh besitzer/repo")
 
 if [ ${#MISSING[@]} -eq 0 ]; then

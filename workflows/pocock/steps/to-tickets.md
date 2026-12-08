@@ -1,4 +1,4 @@
-## Factory-Modus für /to-tickets (gilt zusätzlich zum Skill)
+## Factory-Modus für /mattpocock-skills:to-tickets (gilt zusätzlich zum Skill)
 
 Du läufst unbeaufsichtigt in der Software Factory. Das Spec-Issue oben ist geprüft und freigegeben.
 

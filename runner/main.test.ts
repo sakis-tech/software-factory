@@ -10,7 +10,7 @@ import { join } from "node:path";
 import {
   parseMemory, mergeMemory,
   activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, e2eEnv, humanCommentsSinceFactory, unreadHumanComments, latestCommentAt, lastFactoryMarker, readJobFile, redact,
-  reworksSinceApproval, setFactoryLogin, writeJobFile, type Config,
+  reworksSinceApproval, setFactoryLogin, writeJobFile, skillsGate, skillsUpdateDue, skillsUpdateNext, type Config,
 } from "./main.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "sf-test-"));
@@ -216,6 +216,7 @@ type Call = { cmd: string[]; stdin: string };
 const calls: Call[] = [];
 let headSha = "abc1234";
 let githubDown = false; // simuliert: GitHub nicht erreichbar
+let fakeOut: ((cmd: string[]) => string | undefined) | null = null; // eigene Antworten je Test
 (globalThis as any).Bun = {
   spawn(cmd: string[], opts: any) {
     const call: Call = { cmd, stdin: "" };
@@ -227,6 +228,8 @@ let githubDown = false; // simuliert: GitHub nicht erreichbar
     if (cmd[0] === "gh" && cmd[1] === "issue" && cmd[2] === "view") out = JSON.stringify(issue([]));
     if (cmd[0] === "gh" && cmd[1] === "api" && String(cmd[2]).includes("/git/ref/heads/")) out = headSha + "\n";
     if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "diff") out = "src/app/page.tsx\n";
+    const custom = fakeOut?.(cmd);
+    if (custom !== undefined) out = custom;
     return {
       stdout: new Blob([out]).stream(), stderr: new Blob([""]).stream(), kill() {},
       exited: (async () => { if (opts.stdin instanceof Blob) call.stdin = await opts.stdin.text(); return 0; })(),
@@ -685,4 +688,162 @@ test("Playbook: feste Regeln getrennt, je Phase ein Kapitel, entrypoint fügt nu
   assert.ok(readFileSync(new URL("phases/build.md", wf), "utf8").includes("**Ende eines Schritts**"));
   const entry = readFileSync(new URL("../image/entrypoint.sh", import.meta.url), "utf8");
   assert.ok(entry.includes('PHASE_RULES="/factory/workflows/$WORKFLOW/phases/$PHASE.md"'));
+});
+
+// ---------- Skill-Stand: Vorab-Prüfung vor jedem Lauf (software-factory#10) ----------
+
+const PIN = { repo: "mattpocock/skills", marketplace: "mattpocock", plugin: "mattpocock-skills", commit: "d65391149dbb5fe76478e76fa8d5122b2aa5a70e", date: "2026-11-24", branch: "main", factorySkills: ["to-tickets", "implement-spec", "tdd"] };
+const installed = (id: string, sha: string, installPath = "/root/.claude/plugins/cache/mattpocock/mattpocock-skills/1.3.2") =>
+  JSON.stringify({ version: 2, plugins: { [id]: [{ scope: "user", installPath, version: "1.3.2", gitCommitSha: sha }] } });
+
+test("skillsGate: Plugin fehlt → Stopp mit Grund und Abhilfe", () => {
+  const g = skillsGate(PIN, JSON.stringify({ version: 2, plugins: {} }), () => true);
+  assert.equal(g.ok, false);
+  if (g.ok) return;
+  assert.equal(g.key, "missing");
+  assert.match(g.reason, /nicht installiert/);
+  assert.match(g.fix, /install-skills\.sh/);
+});
+
+test("skillsGate: geprüfter Stand aus Matts Verzeichnis → Ordner mit Stand einbinden", () => {
+  const g = skillsGate(PIN, installed("mattpocock-skills@mattpocock", PIN.commit), () => true);
+  assert.deepEqual(g, { ok: true, dir: "/root/.claude/plugins/cache/mattpocock/mattpocock-skills/1.3.2", ref: PIN.commit });
+});
+
+test("skillsGate: anderer Commit → Stopp „installiert X, geprüft Y“, je Commit eigene Ursache", () => {
+  const g = skillsGate(PIN, installed("mattpocock-skills@mattpocock", "b2fb441aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), () => true);
+  assert.equal(g.ok, false);
+  if (g.ok) return;
+  assert.equal(g.key, "mismatch:b2fb441aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  assert.match(g.reason, /installiert `b2fb441`, geprüft `d653911`/);
+});
+
+test("skillsGate: unlesbare Metadaten oder fehlender Ordner zählen als „fehlt“", () => {
+  for (const meta of [null, "{kaputt", ""]) {
+    const g = skillsGate(PIN, meta, () => true);
+    assert.equal(g.ok ? "ok" : g.key, "missing");
+  }
+  const g = skillsGate(PIN, installed("mattpocock-skills@mattpocock", PIN.commit), () => false);
+  assert.equal(g.ok ? "ok" : g.key, "missing");
+});
+
+test("skillsGate: Plugin nur aus Anthropics Verzeichnis → zählt als „fehlt“, mit Hinweis", () => {
+  const g = skillsGate(PIN, installed("mattpocock-skills@claude-plugins-official", "49dd158d1076134a641b33efb035946536778336"), () => true);
+  assert.equal(g.ok, false);
+  if (g.ok) return;
+  assert.equal(g.key, "missing");
+  assert.match(g.reason, /Anthropics Verzeichnis/);
+});
+
+import { tick } from "./main.ts";
+
+test("Skill-Stand passt nicht: kein neuer Lauf, Kommentar nur einmal je Ursache, laufender Lauf bleibt", async () => {
+  setFactoryLogin("factory-bot");
+  const config = cfg({ repos: ["a/b"], maxParallel: 2 });
+  const posted: any[] = [];
+  const waiting = { number: 8, title: "Feature", body: "Spec", url: "u8", labels: [{ name: "factory:approved" }], comments: posted };
+  fakeOut = (cmd) => {
+    if (cmd[0] === "docker" && cmd[1] === "ps") return "sf-a-b-7\n";
+    if (cmd[0] === "docker" && cmd[1] === "inspect") return JSON.stringify([{ Id: "abc", Config: { Labels: { "sf.repo": "a/b", "sf.issue": "7", "sf.phase": "build" } },
+      State: { Running: true, StartedAt: new Date().toISOString(), FinishedAt: "", ExitCode: 0 } }]);
+    if (cmd[0] === "gh" && cmd[1] === "issue" && cmd[2] === "list") return cmd.includes("closed") ? "[]" : JSON.stringify([{ ...issue([]), labels: [{ name: "factory:working" }] }, waiting]);
+    if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "list") return "[]";
+    return undefined;
+  };
+  const gate = { ok: false as const, key: "mismatch:b2fb441", reason: "installiert `b2fb441`, geprüft `d653911`", fix: "install-skills.sh" };
+  try {
+    for (let i = 0; i < 2; i++) {
+      calls.length = 0;
+      await tick(config, gate);
+      const comments = calls.filter((x) => x.cmd[0] === "gh" && x.cmd[2] === "comment");
+      for (const c of comments) posted.push({ author: { login: "factory-bot" }, body: c.stdin, createdAt: "2026-12-08T10:00:00Z" });
+      assert.equal(comments.length, i === 0 ? 1 : 0, `Durchgang ${i + 1}`);
+      assert.ok(!calls.some((x) => x.cmd[0] === "docker" && (x.cmd[1] === "run" || x.cmd[1] === "kill" || x.cmd[1] === "rm")), "kein Start, kein Abbruch: " + JSON.stringify(calls.filter((x) => x.cmd[0] === "docker").map((x) => x.cmd.slice(0, 4))));
+    }
+    assert.match(posted[0].body, /b2fb441/);
+    assert.match(posted[0].body, /install-skills\.sh/);
+    // Der Hinweis ist kein Kommentar des Menschen: Er löst keinen Lauf aus und verbraucht keine offene Antwort
+    assert.equal(humanCommentsSinceFactory(cfg({ allowedUsers: ["factory-bot"] }), issue(posted)).length, 0);
+    // Andere Ursache → neuer Kommentar
+    calls.length = 0;
+    await tick(config, { ...gate, key: "missing" });
+    assert.equal(calls.filter((x) => x.cmd[0] === "gh" && x.cmd[2] === "comment").length, 1);
+  } finally { fakeOut = null; }
+});
+
+test("Skill-Stand stimmt: Lauf startet von selbst mit dem Plugin-Ordner nur lesend, Pfad und Label nennen den Stand", async () => {
+  setFactoryLogin("factory-bot");
+  const config = cfg({ repos: ["a/b"], maxParallel: 1 });
+  const waiting = { number: 8, title: "Feature", body: "Spec", url: "u8", labels: [{ name: "factory:approved" }], comments: [] };
+  fakeOut = (cmd) => {
+    if (cmd[0] === "docker" && cmd[1] === "ps") return "";
+    if (cmd[0] === "gh" && cmd[1] === "issue" && cmd[2] === "list") return cmd.includes("closed") ? "[]" : JSON.stringify([waiting]);
+    if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "list") return "[]";
+    if (cmd[0] === "gh" && cmd[1] === "api" && String(cmd[2]).includes(".factory/Dockerfile")) return "";
+    return undefined;
+  };
+  try {
+    calls.length = 0;
+    await tick(config, { ok: true, dir: "/plugins/mattpocock-skills/1.3.2", ref: PIN.commit });
+    const run = calls.find((x) => x.cmd[0] === "docker" && x.cmd[1] === "run")?.cmd ?? [];
+    assert.ok(run.includes(`/plugins/mattpocock-skills/1.3.2:/factory/skills/${PIN.commit}:ro`), run.join(" "));
+    assert.ok(run.includes(`FACTORY_SKILLS_DIR=/factory/skills/${PIN.commit}`));
+    assert.ok(run.includes(`sf.skillsRef=${PIN.commit}`));
+  } finally { fakeOut = null; }
+});
+
+// ---------- Skill-Stand: monatliche Prüfung auf neue Stände (software-factory#10) ----------
+
+const DAY = 86400_000;
+const NOW = Date.parse("2026-12-08T12:00:00Z");
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+
+test("skillsUpdateDue: höchstens einmal im Monat, neuer geprüfter Stand sofort, nach Fehlschlag am Folgetag", () => {
+  assert.equal(skillsUpdateDue(null, PIN, NOW), true);
+  assert.equal(skillsUpdateDue({ pinned: PIN.commit, checkedAt: ago(10 * DAY) }, PIN, NOW), false);
+  assert.equal(skillsUpdateDue({ pinned: PIN.commit, checkedAt: ago(29 * DAY) }, PIN, NOW), false);
+  assert.equal(skillsUpdateDue({ pinned: PIN.commit, checkedAt: ago(31 * DAY) }, PIN, NOW), true);
+  assert.equal(skillsUpdateDue({ pinned: "0".repeat(40), checkedAt: ago(1 * DAY) }, PIN, NOW), true);
+  assert.equal(skillsUpdateDue({ pinned: PIN.commit, checkedAt: ago(40 * DAY), failedAt: ago(2 * 3600_000) }, PIN, NOW), false);
+  assert.equal(skillsUpdateDue({ pinned: PIN.commit, checkedAt: ago(40 * DAY), failedAt: ago(25 * 3600_000) }, PIN, NOW), true);
+  assert.equal(skillsUpdateDue({ pinned: PIN.commit, failedAt: ago(2 * 3600_000) }, PIN, NOW), false);
+});
+
+const compare = (ahead: number, files: string[]) => ({ ahead_by: ahead, files: files.map((filename) => ({ filename })) });
+const LATEST = { sha: "b2fb441" + "1".repeat(33), date: "2026-12-07T09:00:00Z" };
+
+test("skillsUpdateNext: gleicher Commit → kein Hinweis", () => {
+  const s = skillsUpdateNext(null, PIN, { ok: true, latest: { sha: PIN.commit, date: PIN.date }, compare: compare(0, []) }, NOW);
+  assert.equal(s.ahead, 0);
+  assert.equal(s.notice ?? null, null);
+  assert.equal(s.checkedAt, new Date(NOW).toISOString());
+  assert.equal(s.pinned, PIN.commit);
+});
+
+test("skillsUpdateNext: neuer Commit → Hinweis mit Zahl der Änderungen; Factory-Skill geändert → betroffen", () => {
+  const nur = skillsUpdateNext(null, PIN, { ok: true, latest: LATEST, compare: compare(12, ["README.md", "skills/productivity/teach/SKILL.md"]) }, NOW);
+  assert.deepEqual({ ...nur.notice, at: undefined }, { sha: LATEST.sha, date: LATEST.date, ahead: 12, affected: false, affectedSkills: [], at: undefined });
+  const betroffen = skillsUpdateNext(null, PIN, { ok: true, latest: LATEST, compare: { ahead_by: 3, files: [
+    { filename: "skills/engineering/tdd/SKILL.md" }, { filename: "skills/engineering/tickets/SKILL.md", previous_filename: "skills/engineering/to-tickets/SKILL.md" }] } }, NOW);
+  assert.equal(betroffen.notice?.affected, true);
+  assert.deepEqual(betroffen.notice?.affectedSkills, ["tdd", "to-tickets"]);
+});
+
+test("skillsUpdateNext: Fehlschlag → kein Hinweis, neuer Versuch am Folgetag, alter Befund bleibt", () => {
+  const before = skillsUpdateNext(null, PIN, { ok: true, latest: LATEST, compare: compare(12, []) }, NOW - 40 * DAY);
+  const s = skillsUpdateNext({ ...before, notice: null }, PIN, { ok: false, error: "HTTP 503" }, NOW);
+  assert.equal(s.notice ?? null, null);
+  assert.equal(s.ahead, 12);
+  assert.equal(s.error, "HTTP 503");
+  assert.equal(skillsUpdateDue(s, PIN, NOW + 2 * 3600_000), false);
+  assert.equal(skillsUpdateDue(s, PIN, NOW + DAY), true);
+});
+
+test("skillsUpdateNext: ein schon gemeldeter Stand wird nicht noch einmal gemeldet", () => {
+  const first = skillsUpdateNext(null, PIN, { ok: true, latest: LATEST, compare: compare(12, []) }, NOW - 31 * DAY);
+  assert.ok(first.notice);
+  const again = skillsUpdateNext(first, PIN, { ok: true, latest: LATEST, compare: compare(12, []) }, NOW);
+  assert.equal(again.notice ?? null, null);
+  const newer = skillsUpdateNext(first, PIN, { ok: true, latest: { sha: "c".repeat(40), date: "2027-01-05T00:00:00Z" }, compare: compare(20, []) }, NOW);
+  assert.equal(newer.notice?.ahead, 20);
 });

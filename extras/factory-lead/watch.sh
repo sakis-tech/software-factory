@@ -170,6 +170,32 @@ archive() { # $1 Nr: Chats eines fertigen Issues beenden (Gesprächsverlauf blei
   rm -f "$f"
 }
 
+# Neuer Stand von Matt Pococks Skills: Der Runner prüft höchstens einmal im Monat und legt einen Hinweis ab
+# ($DATA_DIR/state/skills-update.json, Feld notice). Der Wächter meldet jeden Stand genau einmal im Chat.
+skills_notice() {
+  local f="$DATA_DIR/state/skills-update.json" sha seen n_file n info
+  sha=$(jq -r '.notice.sha // empty' "$f" 2>/dev/null) || return 0
+  [ -n "$sha" ] || return 0
+  seen=$(cat "$STATE_DIR/skills-notice" 2>/dev/null || echo "")
+  [ "$sha" = "$seen" ] && return 0
+  n_file="$STATE_DIR/retries/skills-$sha"; mkdir -p "$STATE_DIR/retries"
+  n=$(( $(cat "$n_file" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$n_file"
+  [ "$n" -le 5 ] || return 0
+  info=$(jq -r '.notice | "Stand vom \(.date[0:10]) (\(.sha[0:7])), \(.ahead) Änderungen seit dem geprüften Stand, Factory-Skills betroffen: \(if .affected then "ja (" + (.affectedSkills | join(", ")) + ")" else "nein" end)"' "$f")
+  if start_chat "retro-skills-${sha:0:7}" "Skills: neuer Stand ${sha:0:7}" "$(cat <<EOF2
+Du bist die Projektleitung (siehe CLAUDE.md und dein Gedächtnis). Dieser Chat wurde automatisch vom Factory-Wächter gestartet.
+
+Ereignis: Für Matt Pococks Skills gibt es einen neuen Stand: $info.
+Die Factory hat nichts installiert. Gebaut wird weiter mit dem geprüften Stand.
+
+Sag dem Nutzer das in zwei, drei Sätzen in einfachem Deutsch: neuer Stand, wie viele Änderungen, ob Skills betroffen sind, die die Factory selbst aufruft (dann wird das Update größer). Sag ihm: Wenn er hier „aktualisieren“ schreibt, startet der Update-Ablauf nach $FACTORY_DIR/docs/skill-update.md. Schreibt er es, folge genau dieser Anleitung. Sonst tu nichts weiter.
+Schick ihm dazu eine Push-Benachrichtigung aufs Handy (Tool PushNotification, per ToolSearch laden).
+EOF2
+)"; then
+    echo "$sha" > "$STATE_DIR/skills-notice"; rm -f "$n_file"
+  fi
+}
+
 # shellcheck source=one-chat.sh
 [ "$ONE_CHAT" = 1 ] && . "$(dirname "$0")/one-chat.sh"
 
@@ -213,6 +239,7 @@ while true; do
         fi ;;
     esac
   done < <(echo "$json" | jq -r '.[] | [.number, .state, (.stateReason // "-" | if . == "" then "-" else . end), .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')
+  skills_notice
   [ "$ONE_CHAT" = 1 ] && ensure_features
   # Ruhende Retro-Chats alle 10 Durchgänge prüfen
   tick=$(( ${tick:-0} + 1 )); [ $(( tick % 10 )) -eq 1 ] && { reap_idle; [ "$ONE_CHAT" = 1 ] && reap_features; }
