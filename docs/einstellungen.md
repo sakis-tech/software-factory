@@ -1,0 +1,86 @@
+# Einstellungen
+
+Drei Stellen: `config.json` auf dem Server (Runner), `.factory/setup.json` im Projekt (wie gebaut und geprüft wird) und `factory-lead.env` auf dem Server (Wächter, optional). Geheimnisse stehen nur in `/etc/software-factory/secrets.env`.
+
+## Server: `/etc/software-factory/config.json`
+
+Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nötig. Vorlage: [`factory.config.example.json`](../factory.config.example.json). Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `repos` | – | Angebundene Repos (`besitzer/repo`). Trägt `scripts/add-repo.sh` ein. |
+| `label` | `factory` | Label, mit dem ein Issue an die Factory geht |
+| `maxParallel` | `2` | Wie viele Agent-Läufe gleichzeitig (Prüfung, Bau, Abnahme), über alle Repos zusammen. Abo-Limits gelten für Factory und deine normale Claude-Nutzung zusammen. |
+| `model` | `opus` | Modell für alle Agents |
+| `workflow` | `pocock` | Handbuch unter `workflows/<name>/` |
+| `pollSeconds` | `60` | Abstand der Durchgänge des Runners |
+| `jobTimeoutMinutes` | `90` | Danach wird ein Lauf hart beendet und steht auf „Fehlgeschlagen“. Große Features brauchen im Bau mehrere Stunden; mit `containerCpus` dauern Läufe länger. Die Limit-Pause zählt nicht mit. |
+| `containerMemory` | siehe Vorlage | Speicher je Agent-Container (`docker --memory`). Ein laufender Container lässt sich ohne Neustart anheben: `docker update --memory <wert> --memory-swap <wert> <container>`. |
+| `containerCpus` | keine Grenze | Höchstens so viele CPU-Kerne je Agent-Container (`docker --cpus`, auch Kommazahlen). Ohne Grenze belegen parallele Tests alle Kerne; mit Grenze bleiben Kerne frei für Vorschau und Bedienung, Läufe dauern länger. |
+| `maxReworks` | `2` | Wie oft die Abnahme zurück in den Bau geben darf. Danach landet der PR mit „Abnahme nicht bestanden“ beim Menschen. |
+| `allowedUsers` | `[]` | Weitere GitHub-Nutzer, deren Antworten und Änderungswünsche die Factory annimmt. Dein eigener Login zählt immer. |
+| `image` | `software-factory-job:latest` | Job-Image |
+| `dataDir` | `/var/lib/software-factory` | Arbeitsordner, Protokolle, Zustand, Metriken |
+| `project` | – | Kanban-Board (`owner`, `number`). Legt `scripts/add-repo.sh` an. |
+| `vitestWorkers` | keine Angabe | Setzt `FACTORY_VITEST_WORKERS` im Container. Ein Projekt kann den Wert in seiner `vitest.config` nutzen; ohne Angabe richtet es sich selbst nach Speicher und Nachbarläufen. |
+| `e2e.maxRuns` | `1` | Browser-Testläufe gleichzeitig (siehe [Funktionsweise](funktionsweise.md#browser-tests-begrenzen)) |
+| `e2e.workers` | `2` | Browser je Testlauf. Eine kleinere Angabe im Aufruf bleibt, eine größere wird gekürzt. |
+| `e2e.maxMinutes` | `30` | Danach wird ein Testlauf beendet, damit ein hängender Lauf den Platz nicht blockiert |
+| `e2e.minFreeMB` | `3500` | Ein Testlauf startet erst, wenn so viel Speicher im Container frei ist |
+| `e2e.memWaitMinutes` | `15` | Höchstens so lange wartet ein Lauf auf freien Speicher, dann startet er mit Hinweis |
+| `preview.host` | Server-IP | Adresse der Vorschau ohne Domain (`http://<host>:4001`) |
+| `preview.domain` | leer | Subdomain für HTTPS-Vorschauen (Zertifikat über Caddy und Let's Encrypt) |
+| `preview.publicUrl` | leer | Eigene Adresse der ersten Vorschau, wenn ein Proxy davor sitzt (z. B. `tailscale serve` von 443 auf Port 4001). Steht im PR-Kommentar und kommt als `PREVIEW_PUBLIC_URL` in den Container, damit Links der App (etwa in Mails) dorthin zeigen. |
+| `preview.password` | zufällig (`setup.sh`) | Passwort der Vorschau, Nutzer `factory` |
+| `preview.max` | `1` | Gleichzeitige Vorschauen (Ports 4001, 4002, …) |
+| `preview.memory` | `1500m` | Speicher je Vorschau-Container |
+
+Neue Repos bindest du mit `scripts/add-repo.sh besitzer/repo` an; einen Neustart braucht es nicht.
+
+## Projekt: `.factory/setup.json`
+
+Die Factory liest die Datei im Ziel-Repo in jedem Lauf. `/init` legt sie passend zum Stack an.
+
+```json
+{
+  "install": "npm ci",
+  "dev": "npm run dev -- -p $PORT",
+  "preview": "npm run build && npm run start -- -p $PORT -H 0.0.0.0",
+  "previewPort": 3000,
+  "checks": {
+    "lint": "npm run lint",
+    "typecheck": "npx tsc --noEmit",
+    "test": "npm test",
+    "build": "npm run build"
+  }
+}
+```
+
+- `install`: Installation (Standard in der Vorschau: `npm ci`)
+- `dev`: Dev-Server für Tests und Screenshots
+- `preview`: Start der App in der Vorschau. Ohne Angabe: `npm run build && npm run start -- -p $PORT -H 0.0.0.0`.
+- `previewPort` (optional): Port, auf dem die App in der Vorschau läuft, ganze Zahl von 1 bis 65535. Ohne Eintrag `3000`. Die App bekommt ihn als Umgebungsvariable `PORT`. Ein ungültiger Wert (Text, Kommazahl, außerhalb des Bereichs) startet für diesen Stand keine Vorschau; im Log steht `preview:bad-port` mit Feld und Wert. Die Vorschau-Adresse für Menschen ändert sich nicht.
+- `checks`: Pflicht-Checks, die `factory-verify` ausführt. Ein Bau zählt nur, wenn alle grün sind.
+
+Braucht der Stack eine andere Laufzeit als Node oder Python, ergänzt `/init` eine `.factory/Dockerfile`, die auf dem Factory-Image aufbaut.
+
+Projekt-eigene Schritte der Projektleitung (*PR fertig*, *Nach dem Merge*) stehen im Abschnitt „Schritte der Projektleitung“ der `CLAUDE.md` des Projekts. Der Wächter verweist darauf.
+
+## Wächter: `/etc/software-factory/factory-lead.env`
+
+Nur nötig, wenn du den Wächter nutzt ([Extras](extras.md)). Vorlage: [`extras/factory-lead/factory-lead.env.example`](../extras/factory-lead/factory-lead.env.example). Nach Änderungen: `systemctl restart factory-lead`.
+
+| Variable | Standard | Bedeutung |
+|---|---|---|
+| `FACTORY_LEAD_REPO` | – (Pflicht) | Repo, das der Wächter beobachtet |
+| `FACTORY_LEAD_PROJECT_DIR` | – (Pflicht) | Lokaler Klon des Projekts; dort starten die Chats |
+| `FACTORY_LEAD_PROJECT_NAME` | Repo-Name | Name des Projekts in den Chat-Aufträgen |
+| `FACTORY_LEAD_PREVIEW_URL` | leer | Adresse, unter der du die Vorschau erreichst. Leer: Link aus dem PR. |
+| `FACTORY_LEAD_RETRO_CMD` | `/mattpocock-skills:retro` | Befehl für die Retro nach jedem Merge. Leer = keine Retro. |
+| `FACTORY_LEAD_LIVE_UPDATE_DOC` | leer | Datei im Projekt mit der Update-Anleitung. Gesetzt: Nach dem Merge erinnert der Chat ans Einspielen und bleibt offen, bis der Mensch „Update eingespielt“ schreibt. Leer = aus. |
+| `FACTORY_LEAD_ONE_CHAT` | `0` | `1` = ein Chat begleitet jedes Feature von der Spec bis nach dem Merge; `0` = je Ereignis ein Chat |
+| `FACTORY_LEAD_IDLE_HOURS` | `6` | Ruhende Chats nach so vielen Stunden beenden (Verlauf bleibt). `0` = nie. |
+| `FACTORY_LEAD_INTERVAL` | `60` | Sekunden zwischen zwei Prüfungen |
+| `FACTORY_LEAD_STATE_DIR` | `/var/lib/factory-lead` | Zustand des Wächters |
+| `FACTORY_DATA_DIR` | `/var/lib/software-factory` | Datenordner der Factory (wie `dataDir`) |
+| `FACTORY_DIR` | `/opt/software-factory` | Pfad der Factory |

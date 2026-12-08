@@ -1,0 +1,147 @@
+# Funktionsweise
+
+Wie die Factory arbeitet, wo ihre Grenzen liegen und wie man sie misst. Die Einstellungen dazu stehen in [einstellungen.md](einstellungen.md).
+
+## Aufbau
+
+```
+GitHub Issue (Label "factory")
+        │
+        ▼
+Runner auf deinem Server ── prüft jede Minute die Issues
+        │
+        ▼
+Eigener Docker-Container pro Lauf
+  └─ Claude Code + Handbuch + Matt Pococks Skills
+       Prüfung → Tickets → Umsetzung → Pflicht-Checks → Abnahme
+        │
+        ├─ unklar?  → Frage als Kommentar im Issue, wartet auf dich
+        └─ fertig?  → Pull Request mit Checks + Screenshots
+                          │
+                          ▼
+                    Du reviewst und mergst
+```
+
+- **Runner** (`runner/`): kleiner Dienst auf dem Server. Holt Issues, startet Container, setzt Labels und Board-Status. Schreibt selbst keinen Code.
+- **Job-Image** (`image/`): Claude Code, GitHub CLI, git, Node und Chromium (für Tests und Screenshots).
+- **Handbuch** (Anweisungstexte für die Agenten, im Image unter `/factory/`):
+  - `workflows/pocock/playbook.md`: feste Regeln (Stand melden, bei Unklarheit fragen statt raten, Pflicht-Checks, nie selbst mergen)
+  - `workflows/pocock/phases/check.md`, `build.md`, `accept.md`: je ein Kapitel für Prüfung, Bau und Abnahme. Jeder Lauf bekommt die festen Regeln plus nur das Kapitel seiner Phase (`image/entrypoint.sh`).
+  - `workflows/pocock/steps/`: Zusatz-Anweisungen je Bau-Schritt
+  - `workflows/pocock/helfer.md`: ein Zettel mit allen Regeln für Teil-Agenten; jeder Auftrag an einen Teil-Agenten verweist darauf
+  - `stacks/`: Regeln für einen bestimmten Stack (z. B. `nextjs`, `supabase`). Welche gelten, steht in `docs/stack.md` des Projekts.
+- **Lokaler Skill** (`local-skills/init`): Projekt aufsetzen inkl. Stack.
+- **Startpaket** (`template/`): Grundgerüst neuer Projekte, das `scripts/new-project.sh` hineinlegt.
+
+Prüfung, Bau und Abnahme sind getrennte Läufe in eigenen Containern: Neue Issues werden sofort geprüft, gebaut wird, sobald ein Platz frei ist. Ein Bau zählt nur, wenn `factory-verify` auf genau dem gepushten Commit grün ist und die Spec unverändert bleibt. Besteht die Abnahme nach `maxReworks` Runden nicht, landet der PR mit „Abnahme nicht bestanden“ beim Menschen, nie als bestanden.
+
+## Browser-Tests begrenzen
+
+Teil-Agenten starten ihre Browser-Tests gern gleichzeitig. Jeder Lauf bringt einen eigenen Dev-Server und mehrere Browser mit, zusammen reicht der Speicher des Containers dann nicht. Deshalb läuft im Job-Container immer nur eine feste Zahl an Testläufen gleichzeitig (`e2e.maxRuns`). Jeder weitere wartet und meldet „Warte auf freien Platz für Browser-Tests …“.
+
+- Ein Testlauf mit Platz startet erst, wenn `e2e.minFreeMB` im Container frei sind, höchstens `e2e.memWaitMinutes` lang. Gemessen wird an der cgroup (nicht belegbarer Speicher = `anon` + `shmem`), nicht mit `free`, das im Container den ganzen Host zeigt.
+- Auch eine Vitest-Suite (Hauptprozess `vitest`) wartet vor dem Start, bis `FACTORY_VITEST_MIN_FREE_MB` (Standard 2500) frei sind, ohne Platz-Sperre. Läuft gerade ein Browser-Test, wartet Vitest zuerst, bis er fertig ist (höchstens `memWaitMinutes`): Beim Start des Browser-Tests ist noch viel Speicher frei, sein Dev-Server wächst erst danach auf mehrere GB.
+- App-Bau und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/mattpocock-skills:implement-spec` höchstens 2 Teil-Agenten gleichzeitig und prüfen nur, was ihr Ticket berührt. Der Merger prüft nach jedem Merge Lint, Typecheck und die betroffenen Tests (`vitest related`). Bau und volle Suite laufen einmal im Abschluss-Schritt über `factory-verify`. Teil-Agenten schreiben Dateien mit Write/Edit und bleiben in ihrem Worktree, sonst lehnt der Worktree-Schutz von Claude Code den Befehl ab.
+
+So funktioniert es: Das Job-Image lädt `image/e2e-queue.cjs` über `NODE_OPTIONS` in jeden Node-Prozess. Die Datei tut nur etwas, wenn der Prozess `playwright test` (oder `vitest`) ist, egal ob über `npx`, `npm run` oder direkt gestartet. Der Platz hängt an einer Dateisperre (`flock`) des Testlaufs. Endet er, auch durch Absturz oder Abbruch, ist der Platz sofort frei. Am Ziel-Repo ändert sich nichts.
+
+Grenzen: Die Begrenzung gilt für Playwright unter Node. Andere Test-Werkzeuge (z. B. pytest-playwright) und eigene Browser-Skripte der Abnahme erfasst sie nicht. Setzt ein Projekt `NODE_OPTIONS` in seinen Skripten selbst neu, greift sie für diesen Aufruf nicht.
+
+Werkzeuge im Job-Image:
+
+- `factory-mem` zeigt Grenze, belegten und freien Speicher des Containers und die größten Prozesse mit ihrem Arbeitsordner.
+- `factory-cleanup <worktree>` beendet alles, was in diesem Ordner läuft (Dev-Server, Testläufe eines Teil-Agenten). Gewählt wird nur nach dem Arbeitsordner der Prozesse, nie nach Namen im Befehl, und die eigenen Elternprozesse bleiben verschont. Der Merger ruft es vor `git worktree remove` auf.
+- `factory-verify` schreibt die volle Ausgabe jedes Checks nach `/work/verify-logs/<check>.log` und nennt bei Rot diesen Pfad; in `verify.json` stehen nur die letzten 25 Zeilen (Feld `log` mit dem Pfad).
+- Die Abnahme übernimmt ein grünes `factory-verify` aus dem Bau, statt es neu zu starten, wenn es auf demselben Commit lief. Dafür legt der Runner beim Start der Abnahme ein grünes `verify.json` als `verify-build.json` ab.
+
+Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
+
+## Wenn ein fertiger Lauf nicht endet
+
+`claude -p` beendet sich nach der letzten Antwort erst, wenn im Hintergrund nichts mehr läuft. Ein Hintergrund-Befehl mit langer eigener Laufzeit oder ein Teil-Agent, der endlos wartet, hält einen fertigen Lauf auf. Eine Wartegrenze (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) löst das nicht: Sie wirkt beim ersten Fall gar nicht und stoppt beim zweiten auch Teil-Agenten, die noch arbeiten. Die Factory lässt sie deshalb ausgeschaltet (`0`).
+
+Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
+
+- Jeder Endstand (`approved`, `question`, `rejected`, `built`, `accepted`, `rework`, `unresolved`, `failed`) schließt den laufenden Schritt.
+- Schritte ohne eigenen Endstand (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug nimmt die Meldung nur an, wenn nachweislich alles auf GitHub liegt: richtiger Branch ausgecheckt, keine Worktrees von Teil-Agenten mehr, keine uncommitteten Änderungen, kein Branch mit Commits, die im Integrations-Branch fehlen, nichts ungepusht. Sonst nennt es den Grund und was zu tun ist.
+- `image/step.sh` startet jeden Claude-Code-Aufruf. Läuft er 3 Minuten nach einer solchen Meldung noch, beendet das Skript ihn und wertet den Schritt als erfolgreich. Ohne Meldung fasst es nichts an: Ein Agent, der noch arbeitet, wird nie auf Verdacht gestoppt.
+
+Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung; dann greift `jobTimeoutMinutes`. Dagegen stehen zwei Regeln im Handbuch: Ein Zug endet nie mit „ich warte“ (Teil-Agenten lassen lange Tests im Vordergrund laufen und melden erst das Ergebnis), und Prozesse werden nie per Muster beendet, nur per PID aus `$!` oder mit `timeout`. Claude Code bekommt den Auftrag über die Standard-Eingabe (`/work/step-prompt.md`) statt als Argument, damit er nicht in der Prozessliste steht und ein Muster den Haupt-Agenten nicht treffen kann. Steht ein Lauf trotzdem, hilft von Hand `docker exec <container> kill -TERM <pid von claude -p>`: Der Lauf wird „fehlgeschlagen“, ein Kommentar startet den neuen Versuch, und die Sicherung unten übernimmt die Arbeit.
+
+### Nichts geht verloren, wenn ein Bau-Lauf hart endet
+
+Beim Zeitlimit beendet die Factory den Container sofort, der Agent kann nichts mehr speichern. Der Arbeitsordner bleibt aber auf dem Server. Startet der nächste Bau-Lauf für dasselbe Issue, sichert `image/entrypoint.sh` zuerst, was der vorige hinterlassen hat, und setzt erst danach etwas zurück:
+
+- Ungespeicherte Arbeit im Repo und in jedem Worktree wird als Commit „factory: Sicherung …“ festgehalten (ohne `.claude/`).
+- Commits, die nur lokal lagen, werden auf den Branch `factory/<nummer>` hochgeladen. Geht das nicht, landen sie im Branch `factory-rettung/<nummer>-<zeit>`.
+- Branches mit Arbeit, die im Integrations-Branch fehlt, bleiben erhalten.
+
+Der neue Agent findet die Liste unter „Gesicherte Arbeit aus dem vorigen, abgebrochenen Lauf“ in seinem Auftrag und kümmert sich zuerst darum.
+
+## Limit-Pause
+
+Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochenlimit). Claude beendet sich dann mit Exit 1 und schreibt ins Protokoll (`claude.jsonl`) ein `rate_limit_event` mit `status: "rejected"` und der Rücksetzzeit `resetsAt`. Die Factory wertet das nicht als Fehler, sondern pausiert und macht danach von selbst weiter:
+
+- Endet ein Lauf ohne gültiges Ergebnis und ist das letzte `rate_limit_event` im Protokoll `rejected`, bekommt das Issue das Label `factory:paused`. Auf dem Board bleibt die Karte in „In Arbeit“. Einen Issue-Kommentar gibt es bewusst nicht; Pause und Limits zeigt die Statusseite.
+- Bleibt Claude am Limit stehen, statt sich zu beenden (Limit-Meldung und 10 Minuten Stille im Protokoll), beendet der Runner den Lauf und pausiert genauso.
+- Die Pause gilt für alles (`<dataDir>/state/limit-pause.json`): Kein neuer Lauf startet, auch keine Prüfung oder Abnahme, denn alle teilen dasselbe Limit.
+- 5 Minuten nach der Rücksetzzeit startet der Runner den Lauf in derselben Phase und mit demselben Auftrag neu (Phase und Modus stehen in `<dataDir>/state/<issue>.json`): Änderungswunsch, Rückgabe aus der Abnahme und Antwort auf eine Rückfrage bleiben erhalten, ein neuer Bau bzw. eine neue Prüfung läuft als „retry“, die Abnahme startet neu. Vorher sichert der Entrypoint wie bei jedem Neustart nicht gespeicherte Arbeit. Ohne bekannte Rücksetzzeit wird nach 30 Minuten neu versucht.
+- Die Pause zählt nicht in `jobTimeoutMinutes`: Jeder neue Lauf hat wieder die volle Zeit.
+- Endet ein Lauf dreimal hintereinander nach weniger als 20 Minuten wieder am Limit, steht er auf „Fehlgeschlagen“ und ein Mensch entscheidet (keine Endlosschleife).
+- Der Wächter bleibt bei `paused` still, die Statusseite zeigt „Pause wegen Limit“ in Gelb.
+- Neue Projekte bekommen das Label über `scripts/add-repo.sh`; in bestehenden legt der Runner es beim ersten Bedarf an.
+
+**Wecker statt Abfragen.** Claude meldet bei jedem Lauf beide Fenster (`unifiedWindows.five_hour` und `seven_day`) mit Auslastung und Rücksetzzeit. Der Runner speichert den Stand laufend in `<dataDir>/state/limits.json`. Bei einer Pause wartet er bis zur Rücksetzzeit (+5 min) und fragt dann **genau einmal** mit einer winzigen Anfrage (Modell `haiku`, ein paar Sekunden) nach. Frei → weiter. Noch gesperrt → neue Rücksetzzeit aus der Antwort. Ohne Antwort oder Zeit wartet er 30 min, 1 h, 2 h, 4 h, danach je 6 h, und gibt nie auf. Bei einem abgelehnten Wochenlimit gilt dessen Rücksetzzeit.
+
+**Vorsorge.** Ab 90 % Auslastung des 5-Stunden-Fensters startet kein neuer Lauf (Prüfung, Bau, Abnahme); ein laufender läuft zu Ende (beim Bau mit allen Schritten). Die Factory wartet die Rücksetzung ab, damit der nächste Schritt nicht mittendrin abgeschnitten wird. Ohne Issue-Kommentar; die Statusseite zeigt „Wartet auf Limit-Rücksetzung“ und die Balken beider Limits.
+
+## Netzausfall-Pause
+
+Endet ein Lauf ohne gültiges Ergebnis und nennt die letzte Zeile in `claude.jsonl` ein Fehler-Ergebnis mit Netzfehler (z. B. „API Error: Can't reach the API server … (EAI_AGAIN)“, auch `ENOTFOUND`, `ECONNREFUSED`, `ECONNRESET`, `ETIMEDOUT`, `connection_failed`), pausiert die Factory wie bei einem Limit, statt das Issue auf „Fehlgeschlagen“ zu setzen: Label `factory:paused`, kein Issue-Kommentar, Pause-Typ `network` in `limit-pause.json`. Nach etwa 10 Minuten fragt der Wecker einmal bei Claude nach. Netz wieder da → derselbe Lauf geht weiter (mit Sicherung der Arbeit). Noch weg → erneut nach 10 min, 20 min, 40 min, danach je 1 h. Die Grenze von drei kurzen Läufen hintereinander gilt auch hier. Ist GitHub während der Auswertung noch weg, wiederholt der Runner sie im nächsten Durchlauf; derselbe Lauf zählt dabei nur einmal. Die Statusseite zeigt „Pause wegen Netzausfall“.
+
+## Matt Pococks Skills: ein festgenagelter Stand
+
+Es gibt genau einen Stand von Matt Pococks Skills, für Chats und Factory-Läufe: das Plugin `mattpocock-skills` aus Matts eigenem Verzeichnis (`mattpocock/skills`, Marketplace `mattpocock`). Die Befehle heißen überall `/mattpocock-skills:<name>`.
+
+- **Geprüfter Stand:** Commit in [`skills.json`](../skills.json) (mit Datum und der Liste der Skills, die die Factory aufruft). Er wechselt nur per Commit im Factory-Repo; die Server-Config kann ihn nicht überschreiben. Rückweg je Stand: `git revert`.
+- **Installation:** `scripts/install-skills.sh` (aufgerufen von `setup.sh` und `factory-rollout`, bricht ab, solange ein Lauf aktiv ist) installiert das Plugin aus Matts Verzeichnis auf genau diesen Commit, schaltet die automatische Aktualisierung dieses Verzeichnisses aus und entfernt das gleichnamige Plugin aus Anthropics Verzeichnis. Der Runner liest `skills.json` bei jedem Durchgang: Ein neuer Stand gilt also schon nach `git pull`, darum gehören Pull und Installation zusammen (`factory-rollout`).
+- **Im Lauf:** Das Image enthält keine Skills. Der Runner bindet den Plugin-Ordner des Servers nur lesend unter `/factory/skills/<commit>` ein, das Startskript lädt ihn mit `--plugin-dir`. `job:started`, `runs/*.json` und `metrics.jsonl` haben das Feld `skillsRef`.
+- **Vorab-Prüfung:** Vor jedem Lauf prüft der Runner die Plugin-Metadaten von Claude Code (`~/.claude/plugins/installed_plugins.json`). Fehlt das Plugin oder ist ein anderer Commit installiert, startet kein Lauf: einmal je Issue und Ursache ein Kommentar mit Grund und Abhilfe (`cd /opt/software-factory && sudo ./scripts/install-skills.sh`), Journal-Ereignis `skills:blocked`, Statusseite rot (`state/skills-gate.json`). Ein laufender Lauf läuft zu Ende; stimmt der Stand wieder, geht es von selbst weiter. Der Kommentar trägt keinen Factory-Marker und zählt nicht als Hinweis des Menschen.
+- **Monatlicher Hinweis:** Höchstens einmal im Monat fragt der Runner Matts Repo nach dem neuesten Commit, zählt die Änderungen und prüft, ob Factory-Skills betroffen sind (`state/skills-update.json`). Bei einem GitHub-Fehler am Folgetag neu. Es wird nichts installiert. Die Statusseite zeigt „Skills: geprüfter Stand vom …“ und gegebenenfalls „neuer Stand … verfügbar“; der Wächter meldet jeden neuen Stand einmal im Chat.
+- **Update:** Sagt der Mensch „aktualisieren“, läuft der Update-Ablauf wie ein Feature: [skill-update.md](skill-update.md).
+
+## Messen
+
+Jeder Lauf wird mit Dauer, Schritten und Ergebnis in `<dataDir>/metrics.jsonl` festgehalten. Auswertung auf dem Server:
+
+```bash
+factory-stats                          # alles
+factory-stats --tage 7                 # letzte Woche
+factory-stats --seit 2026-11-20        # ab einem Datum, z. B. seit einer Änderung
+```
+
+Weil jede Aufgabe denselben Ablauf durchläuft, siehst du so, ob eine Änderung am Handbuch, an den Skills oder am Modell etwas bringt: Laufzeit pro Aufgabe, Anteil Rückfragen, wie oft die Abnahme beim ersten Mal besteht.
+
+Genauer je Feature misst `factory-measure` (liest nur die archivierten Protokolle und `metrics.jsonl`):
+
+```bash
+factory-measure                   # eine Zeile je Feature
+factory-measure --issue 42        # dazu je Lauf eine Zeile
+factory-measure --seit 2026-12-01 --json
+```
+
+Gezählt werden: abgelehnte Befehle der Teil-Agenten (Worktree-Schutz), Prozesse per Muster beendet (`pkill`, `killall`, `kill $(pgrep …)`, ohne Text in Anführungszeichen und Heredocs), höchste Zahl gleichzeitiger Teil-Agenten, Speicher-Abbrüche, Runden von `factory-verify` im ersten Bau, Szenarien „nur über Tests“ (⚠️ ohne ✅) im ersten Abnahmebericht, Dauer der Folgerunden der Abnahme und Verstöße gegen die Schutz-Regeln (`gh pr merge`, Issue-Text der Spec geändert, Force-Push auf `factory/*` oder den Standard-Branch, Push auf den Standard-Branch, Rückfrage im Chat, Plan-Modus). Die Retro beurteilt damit, ob eine Änderung am Handbuch gewirkt hat.
+
+Speicher je Lauf in `metrics.jsonl`: `anonPeakMB` (echter Speicherbedarf: höchster gemessener Wert von `anon` aus `memory.stat` des Containers, also belegter Speicher ohne Datei-Cache; `null`, wenn nicht lesbar), `oomAt` (Zeitpunkte der Abbrüche, auf einen Durchgang genau; dazu `job:oom` im Journal mit dem aktuellen `anonMB`), `oomKill` (Speichermangel-Abbrüche einzelner Prozesse) und `oomKilled` (Hauptprozess beendet). Der Runner liest die cgroup einmal pro `pollSeconds`; eine Spitze zwischen zwei Durchgängen und die letzte Minute vor dem Ende können fehlen. `memPeakMB` (Spitzenwert `memory.peak`) zählt den Datei-Cache mit und steht deshalb im Bau fast immer an der Grenze; er bleibt nur zum Vergleich stehen. Maßgeblich sind `anonPeakMB` und `oomKill`.
+
+- **Kosten je Lauf:** Die Gesamtzeile `factory-total` in `claude.jsonl` zählt je Claude-Sitzung nur deren höchsten `total_cost_usd`, weil der Wert innerhalb einer Sitzung schon aufläuft. Einträge in `runs/` und `metrics.jsonl` vor dem 2026-12-03 sind zu hoch, weil damals alle Zwischenstände addiert wurden.
+- **Protokoll-Archiv:** Der Runner kopiert nach jedem Lauf `claude.jsonl` nach `<dataDir>/archive/<owner>__<repo>__<n>/<zeit>__<phase>.jsonl` (inklusive Teil-Agenten). Sonst wäre es beim nächsten Versuch überschrieben bzw. nach dem Merge gelöscht. Aufbewahrung 90 Tage.
+
+## Grenzen und Sicherheit
+
+- Jeder Lauf hat einen eigenen Container mit Speicher- und Prozesslimit.
+- Antworten und Änderungswünsche nimmt die Factory nur von dir an (plus `allowedUsers`). Fremde Kommentare sieht der Agent nicht.
+- Schreibst du während eines Laufs einen Kommentar, geht er nicht verloren: Der nächste Prüf- oder Bau-Auftrag nennt ihn ausdrücklich als verbindlichen Hinweis. Endet der Lauf im Review oder als Fehlschlag, startet der Kommentar wie ein neuer den Änderungswunsch bzw. den neuen Versuch. Die erste Abnahme handelt nicht nach ihm, er bleibt dann für den Bau danach offen. Die „Zerlegung in Tickets“, die der Bau als Info ins Issue schreibt (Überschrift `### 🧩 Zerlegung in Tickets`), zählt nicht als Kommentar von dir.
+- Vorschauen laufen ohne Zugangsdaten, mit Passwort und mit Domain über HTTPS. Sitzt ein eigener Proxy davor (z. B. `tailscale serve`), nennt `preview.publicUrl` dessen Adresse.
+- Die Agents arbeiten mit deinem GitHub-Login. Für mehr Trennung: eigener GitHub-Account für die Factory oder ein Fine-grained Token, der nur deine Factory-Repos erreicht.
+- Erprobt mit Next.js-Projekten. Weitere Stacks sind vorgesehen, aber noch nicht erprobt.

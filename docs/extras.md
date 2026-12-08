@@ -1,0 +1,49 @@
+# Extras: Statusseite und Wächter
+
+Unter `extras/` liegen zwei optionale Helfer, die nur lesen bzw. Chats starten. Den Runner selbst ändern sie nicht.
+
+## Statusseite (`extras/factory-status/`)
+
+Zeigt am Handy oder Rechner, ob die Factory arbeitet, hängt oder auf dich wartet. Auf großen Bildschirmen (ab 1100 px Breite) alles ohne Scrollen auf einen Blick (Statusleiste oben, drei Spalten: Lauf und Limits, Aufgaben, Features und Ereignisse; gleiche Ereignisse hintereinander zusammengefasst), auf dem Handy untereinander. Dazu die Aufgaben (Tickets) je Feature in fünf Stufen: noch nicht angefangen, wird gebaut, gebaut und wartet, wird zusammengeführt, fertig. „Gebaut“ und „wird zusammengeführt“ liest sie aus den Ticket-Branches im Arbeits-Repo des Laufs und aus den laufenden Teil-Agenten im Job-Protokoll, „fertig“ aus den Commits auf GitHub.
+
+Ein Python-Server ohne Abhängigkeiten auf `127.0.0.1:4100`. Er liest `systemctl`, `journalctl`, `docker` und `gh`. Von außen erreichst du ihn über einen Proxy deiner Wahl, z. B. `tailscale serve`:
+
+```bash
+cp extras/factory-status/factory-status.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now factory-status
+tailscale serve --bg --https=8443 http://127.0.0.1:4100   # Beispiel: nur im eigenen Tailnet erreichbar
+```
+
+Ampel: Runner aus → rot. Lauf ohne neue Ausgabe ≥ 10 min → gelb, ≥ 20 min → rot, außer der Container rechnet noch (CPU ≥ 5 %). Kein Lauf, aber ein Issue in Rückfrage/Review/Fehler → „Wartet auf dich“. Ein Ticket gilt als fertig, wenn der Haupt-Agent es per „Merge ticket N“ übernommen hat oder ein Commit zum Ticket-Titel passt. Übernommene Tickets merkt sich die Seite in `/var/lib/factory-status/merged/`, damit sie auch nach einem neuen Lauf stimmen. Ohne Verbindung zum Server zeigt die Seite „Keine Verbindung“.
+
+## Factory-Wächter (`extras/factory-lead/`)
+
+Prüft jede Minute die Factory-Issues. Kommt ein Issue in Rückfrage, Fehler, Ablehnung oder Review, startet er einen Claude-Chat als Projektleitung, der per Remote Control in der Claude-App erscheint. Ist das Issue erledigt, beendet er dessen Chats.
+
+```bash
+cp extras/factory-lead/factory-lead.env.example /etc/software-factory/factory-lead.env   # anpassen
+cp extras/factory-lead/factory-lead.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now factory-lead
+```
+
+Projektbezogene Angaben (Repo, lokaler Klon, Vorschau-Adresse) stehen nur in `factory-lead.env` auf dem Server, nicht im Repo. Alle Variablen: [einstellungen.md](einstellungen.md#wächter-etcsoftware-factoryfactory-leadenv).
+
+**PR fertig.** Beim Review prüft der Chat PR, Abnahmebericht und Checks. Dann macht er im Branch des PRs (vorher `origin/main` hineinmergen, kein eigener Branch oder PR) einen Commit „docs(PROJ-X): Feature-Übersicht und Approved“: Feature in `features/INDEX.md` auf Approved, im selben Commit die Schritte, die die `CLAUDE.md` des Projekts für *PR fertig* nennt. So ist nur ein Merge nötig. Danach die Meldung mit Vorschau-Hinweis und Empfehlung; gemergt wird erst, wenn der Mensch zustimmt.
+
+**Nach dem Merge.** Der Chat erledigt die Schritte, die die `CLAUDE.md` des Projekts für *Nach dem Merge* nennt, und schlägt das nächste Feature aus `features/INDEX.md` vor. Projekt-eigene Schritte stehen also nie im Wächter, sondern im Abschnitt „Schritte der Projektleitung“ der Projekt-`CLAUDE.md`; fehlt er, gibt es keine.
+
+**Retro nach jedem Merge** (`/mattpocock-skills:retro`). Die Retro ist der einzige Weg, wie die Factory nach einem Feature verbessert wird. Sie wertet die archivierten Läufe, Issue und PR aus und arbeitet nach festen Regeln (Auftrag in `extras/factory-lead/watch.sh`, `retro_rules`):
+
+- Zuerst prüft sie mit `factory-measure`, ob die letzte Handbuch-Änderung gegriffen hat. Gegriffen oder kam nicht vor: bleibt. Nicht gegriffen: Sie legt dem Menschen das Zurücknehmen mit Empfehlung vor.
+- Das Handbuch (Factory: `workflows/`, `stacks/`; Projekt: `CLAUDE.md`, `CODING_STANDARDS.md`, `docs/stack.md`) ändert sie ohne Freigabe, aber nur nach einem echten Vorfall im Lauf, und schärft dabei die vorhandene Anweisung, statt eine zweite danebenzustellen. Nichts zu tun ist in Ordnung.
+- Jede Änderung trägt eine Notiz in der Commit-Nachricht: Vorfall, Stelle im Protokoll, „Gegriffen heißt: …“. Jede Änderung im Factory-Repo bekommt außerdem eine Zeile in `CHANGELOG.md`.
+- Nie angefasst werden: Die Factory gibt nie selbst frei, der Issue-Text bleibt unverändert, die Abnahme bleibt unabhängig, bei Unklarheit wird gefragt. Die Maschine (`runner/`, `image/`, `scripts/`, `extras/`, Konfiguration) ändert die Automatik nie; alles außerhalb des Handbuchs geht als Vorschlag an den Menschen.
+- Ausgerollt wird nur, wenn kein Lauf aktiv ist.
+
+Abschalten: `FACTORY_LEAD_RETRO_CMD=` (leer).
+
+**Live-Update.** Mit `FACTORY_LEAD_LIVE_UPDATE_DOC=<Datei im Projekt>` merkt sich der Wächter jedes gemergte Feature als „noch nicht live“ (`/var/lib/factory-lead/live-pending/<Issue>`). Der Chat macht zuerst die Retro und nennt am Schluss alle noch nicht eingespielten Features, die Schritte der Update-Anleitung aus dieser Datei und was danach zu prüfen ist, und bittet den Menschen, nach dem Update „Update eingespielt“ zu tippen. Erst dann löscht er die Merkzettel. Solange einer da ist, beendet das Aufräumen den Chat nicht. Leer = aus; ein Projekt ohne Live-Server merkt davon nichts.
+
+**Aufräumen der Chats.** Ruhende Chats halten Speicher. Der Wächter beendet sie, wenn Claude Code sie als ruhend meldet und ihr Gesprächsprotokoll seit `FACTORY_LEAD_IDLE_HOURS` Stunden unverändert ist. Der Verlauf bleibt erhalten (`claude --resume`). Chats zu offenen Issues (Rückfrage, Review) bleiben bis zum Merge. Ein ohne Merge geschlossenes Issue (nicht geplant, Duplikat) startet keine Retro. Scheitert der Start eines Chats, versucht der Wächter es im nächsten Durchgang erneut (höchstens 5-mal je Ereignis), statt das Ereignis zu verlieren.
+
+**Ein Chat pro Feature** (`FACTORY_LEAD_ONE_CHAT=1`, Standard aus). Statt je Ereignis einen eigenen Chat zu öffnen, startet der Wächter beim ersten Status eines Issues einen Feature-Chat und legt jedes weitere Ereignis als Datei unter `/var/lib/factory-lead/events/<Issue>/` ab (`one-chat.sh`). Der Chat wartet darauf mit `wait-event.sh` im Hintergrund, so bleibt es ein Fenster in der App. Er meldet jeden Schritt kurz (ℹ️) und jede Aufgabe für den Menschen abgesetzt (👉; bei „PR bereit“ und am Schluss: was gebaut wurde, was zu tun ist, wann gemergt werden kann, was als Nächstes kommt). Fehler bearbeitet er mit `/mattpocock-skills:diagnosing-bugs`; passt kein Pocock-Skill, fragt er vorher. Nach dem Merge bittet er den Menschen, `/mattpocock-skills:retro` zu tippen (nur der Mensch kann den Skill starten), und macht dort Retro, die Schritte *Nach dem Merge* und den Live-Update-Hinweis. Handy-Benachrichtigungen kommen aus Hintergrund-Chats nicht an. Endet der Chat-Prozess, setzt der Wächter ihn mit seinem Verlauf fort (erscheint dann als neues Fenster). Beendet wird er, wenn das Feature fertig ist, kein Live-Update aussteht und seit `FACTORY_LEAD_IDLE_HOURS` niemand geschrieben hat. Rückweg: `FACTORY_LEAD_ONE_CHAT=0`, `systemctl restart factory-lead`.

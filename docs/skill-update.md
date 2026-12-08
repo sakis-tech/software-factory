@@ -1,6 +1,6 @@
 # Skill-Update: neuen Stand von Matt Pococks Skills übernehmen
 
-Die Factory nutzt genau **einen** Stand von Matt Pococks Skills: das Plugin `mattpocock-skills` aus Matts eigenem Verzeichnis (`mattpocock/skills`, Marketplace `mattpocock`), festgenagelt auf den geprüften Commit in [`skills.json`](../skills.json). Chats auf dem Server und alle Factory-Läufe nutzen denselben Plugin-Ordner. Die Befehle heißen überall `/mattpocock-skills:<name>`.
+Die Factory nutzt genau **einen** Stand von Matt Pococks Skills: das Plugin `mattpocock-skills` aus Matts eigenem Verzeichnis (`mattpocock/skills`, Marketplace `mattpocock`), festgenagelt auf den geprüften Commit in [`skills.json`](../skills.json). Chats auf dem Server und alle Factory-Läufe nutzen denselben Plugin-Ordner. Die Befehle heißen überall `/mattpocock-skills:<name>`. Installiert wird der Stand bei der [Einrichtung](einrichtung.md) mit `scripts/install-skills.sh`.
 
 Ein neuer Stand von Matt wird **nie einfach installiert**. Er kann Skills ändern, die die Factory selbst aufruft, Skills entfernen, umbenennen oder neue bringen. Deshalb läuft ein Update wie ein Feature, mit Pococks eigenen Schritten.
 

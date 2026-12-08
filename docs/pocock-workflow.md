@@ -12,7 +12,7 @@ Die Factory arbeitet nach dem Entwicklungsworkflow von **Matt Pocock** und nutzt
   2. **`/mattpocock-skills:to-tickets`:** zerlegt die Spec in Tickets (Sub-Issues mit Abhängigkeiten) und schreibt die Zerlegung zur Info ins Issue.
   3. **`/mattpocock-skills:implement-spec`:** setzt die Tickets mit Teil-Agenten um, testgetrieben, gleicht danach jedes Akzeptanzkriterium mit einem Test ab und macht `/mattpocock-skills:code-review` (Pflicht). Entwurfs-PR im Format von Matts Skill `pr`.
   4. **Abschluss:** Pflicht-Checks (`factory-verify`) auf dem gepushten Stand, dann die **unabhängige Abnahme** durch einen zweiten Agent.
-- **Am Ende wieder du:** Pull Request prüfen und mergen. Danach startet die Retro (siehe README, „Nach jedem Feature“).
+- **Am Ende wieder du:** Pull Request prüfen und mergen. Danach startet die Retro (siehe [extras.md](extras.md), „Retro nach jedem Merge“).
 
 ## Das Handbuch
 
@@ -26,7 +26,7 @@ Was die Agenten tun sollen, steht in diesen Dateien (alle im Job-Image unter `/f
 
 Im Projekt gehören `CLAUDE.md`, `CODING_STANDARDS.md` (liest `/mattpocock-skills:code-review`) und `docs/stack.md` dazu.
 
-Voraussetzung: Die Factory läuft (siehe [hostinger-vps-setup.md](hostinger-vps-setup.md)), und auf deinem Rechner hast du Claude Code und die GitHub CLI (`gh`, ab Version 2.94).
+Voraussetzung: Die Factory läuft (siehe [einrichtung.md](einrichtung.md)), und auf deinem Rechner hast du Claude Code und die GitHub CLI (`gh`, ab Version 2.94).
 
 ## Projekt einrichten (einmal pro Projekt)
 
@@ -40,7 +40,7 @@ Auf deinem Rechner:
 
    Das installiert das Plugin `mattpocock-skills` aus Matts eigenem Verzeichnis, genau auf dem geprüften Stand aus `skills.json` (derselbe Stand wie in der Factory), und entfernt das gleichnamige Plugin aus Anthropics Verzeichnis. Es aktualisiert sich nicht von selbst: Neue Stände kommen über den [Update-Ablauf](skill-update.md). Hast du die Skills zusätzlich anders installiert (z. B. mit `npx skills`), entferne diese Kopie, sonst gibt es jeden Skill doppelt.
 
-2. **Projekt wie gewohnt anlegen bzw. anbinden** (Schritt 8 der [Server-Anleitung](hostinger-vps-setup.md)): neues Projekt mit `new-project.sh` und `/init`, bestehendes mit `add-repo.sh` und `/init`. Die Factory braucht weiterhin `docs/stack.md` und `.factory/setup.json`.
+2. **Projekt wie gewohnt anlegen bzw. anbinden** (Schritt 6 der [Einrichtung](einrichtung.md)): neues Projekt mit `new-project.sh` und `/init`, bestehendes mit `add-repo.sh` und `/init`. Die Factory braucht weiterhin `docs/stack.md` und `.factory/setup.json`.
 
 3. **Im Projekt `/mattpocock-skills:setup-matt-pocock-skills` ausführen** (bei neuen Projekten ruft `/init` das am Ende selbst auf) und so antworten:
    - **Issue-Tracker:** GitHub

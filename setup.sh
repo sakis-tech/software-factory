@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Richtet die Software Factory auf einem frischen Ubuntu-Server ein (getestet: Ubuntu 24.04).
+# Richtet die Software Factory auf einem frischen Ubuntu-Server ein (Ubuntu 24.04).
 # Aufruf als root im Repo-Ordner:  ./setup.sh
 # Mehrfach ausführen ist ok: bereits installierte Teile werden übersprungen.
 set -euo pipefail
@@ -52,7 +52,7 @@ if jq -e '.preview.host == "AUTO" or .preview.password == "AUTO"' "$CONF_DIR/con
   TMP=$(mktemp)
   jq --arg ip "$IP" --arg pw "$PW" '.preview.host = (if .preview.host == "AUTO" then $ip else .preview.host end) | .preview.password = (if .preview.password == "AUTO" then $pw else .preview.password end)' "$CONF_DIR/config.json" > "$TMP" && mv "$TMP" "$CONF_DIR/config.json" && chmod 600 "$CONF_DIR/config.json"
   echo "  Vorschau: http://$IP:4001… · Login factory · Passwort in $CONF_DIR/config.json"
-  echo "  Für HTTPS (empfohlen): eine Subdomain auf $IP zeigen lassen und unter preview.domain eintragen (siehe Anleitung)"
+  echo "  Für HTTPS (empfohlen): eine Subdomain auf $IP zeigen lassen und unter preview.domain eintragen (siehe docs/einrichtung.md)"
 fi
 docker pull -q caddy:2-alpine >/dev/null
 
@@ -83,7 +83,7 @@ systemctl enable software-factory >/dev/null 2>&1
 
 # Was fehlt noch?
 MISSING=()
-grep -qE '^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=.' "$CONF_DIR/secrets.env" || MISSING+=("Claude-Login: Token in $CONF_DIR/secrets.env (siehe Anleitung)")
+grep -qE '^(CLAUDE_CODE_OAUTH_TOKEN|ANTHROPIC_API_KEY)=.' "$CONF_DIR/secrets.env" || MISSING+=("Claude-Login: Token in $CONF_DIR/secrets.env (siehe docs/einrichtung.md)")
 gh auth status >/dev/null 2>&1 || MISSING+=("GitHub-Login: gh auth login -s project")
 [ "$SKILLS_OK" = 1 ] || MISSING+=("Matt Pococks Skills: Claude Code installieren (curl -fsSL https://claude.ai/install.sh | bash), dann ./scripts/install-skills.sh")
 jq -e '.repos | map(select(. != "DEIN-GITHUB-NAME/dein-repo")) | length > 0' "$CONF_DIR/config.json" >/dev/null || MISSING+=("Repo anbinden: ./scripts/add-repo.sh besitzer/repo")
