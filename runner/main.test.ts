@@ -864,3 +864,83 @@ test("skillsUpdateNext: ein schon gemeldeter Stand wird nicht noch einmal gemeld
   const newer = skillsUpdateNext(first, PIN, { ok: true, latest: { sha: "c".repeat(40), date: "2027-01-05T00:00:00Z" }, compare: compare(20, []) }, NOW);
   assert.equal(newer.notice?.ahead, 20);
 });
+
+// ---------- Neutralität: kein Projekt-Eigenes im Repo ----------
+// Beispielzeilen werden aus Teilen zusammengesetzt, damit diese Datei sich beim Durchsuchen nicht selbst meldet.
+
+type Finding = { rule: string; path: string; line: number; text: string };
+const SLASH_COMMENTS = /\.(ts|js|cjs|mjs|html)$/;
+const HASH_COMMENTS = /(\.(sh|py|service|example|ya?ml)|Dockerfile|\/[^./]+)$/; // Endung oder Skript ohne Endung
+function commentOf(path: string, line: string): string {
+  const t = line.trim();
+  if (SLASH_COMMENTS.test(path)) {
+    if (t.startsWith("*") || t.startsWith("/*") || t.startsWith("<!--")) return t;
+    const i = line.search(/(^|[^:])\/\//);
+    return i < 0 ? "" : line.slice(i);
+  }
+  if (HASH_COMMENTS.test("/" + path)) {
+    if (t.startsWith("#!")) return "";
+    if (t.startsWith("#")) return t.slice(1);
+    const i = line.search(/\s#\s/);
+    return i < 0 ? "" : line.slice(i + 2);
+  }
+  return "";
+}
+function neutralityFindings(path: string, text: string): Finding[] {
+  const found: Finding[] = [];
+  text.split("\n").forEach((line, i) => {
+    const hit = (rule: string, ok: boolean) => { if (ok) found.push({ rule, path, line: i + 1, text: line.trim() }); };
+    hit("projekt-nummer", /PROJ-\d+/.test(line));
+    hit("issue-verweis", /[\w.-]+(\/[\w.-]+)?#\d+\b/.test(line));
+    hit("tailnet-adresse", /\.ts\.net\b/.test(line));
+    hit("urheber-spur", /[h]ostinger|[a]lex ?sprogis|[a]lexpeclub|[a]lexclaude|\b[a]lex\b/i.test(line));
+    hit("nummer-im-kommentar", /(^|[^&\w])#\d+\b/.test(commentOf(path, line)));
+    const name = line.match(/\btest\(\s*["'`]([^"'`]*)/)?.[1] ?? "";
+    hit("nummer-im-testnamen", /#\d+\b/.test(name));
+  });
+  return found;
+}
+
+test("Neutralität: jedes Muster findet seine Beispielzeile", () => {
+  const examples: [string, string, string][] = [
+    ["projekt-nummer", "a.md", "Siehe " + ["PROJ", "12"].join("-") + " für Details"],
+    ["issue-verweis", "a.md", "Siehe beispiel/repo" + "#" + "120"],
+    ["tailnet-adresse", "a.md", "Vorschau unter https://host.tail1." + "ts" + ".net/"],
+    ["nummer-im-kommentar", "a.ts", "const x = 1; // nach Fehler " + "#" + "215"],
+    ["nummer-im-kommentar", "a.sh", "  # nach Fehler " + "#" + "215"],
+    ["nummer-im-testnamen", "a.test.ts", 'test' + '("macht etwas (' + "#" + '215)", () => {'],
+    ["urheber-spur", "a.md", "Server holen: host" + "inger.com/" + "al" + "exclaude"],
+    ["urheber-spur", "a.md", "git clone https://github.com/" + "Al" + "exPEClub/software-factory.git"],
+  ];
+  for (const [rule, path, line] of examples) {
+    assert.ok(neutralityFindings(path, line).some((f) => f.rule === rule), `${rule} findet nichts in: ${line}`);
+  }
+  assert.deepEqual(neutralityFindings("a.ts", "const farbe = \"#123456\"; // Rot"), []);
+});
+
+// Begründete Ausnahmen: je Datei, Regel und Textstück; alles andere in derselben Datei wird weiter geprüft.
+const NEUTRALITY_EXCEPTIONS: { path: string; rule: string; contains: string; why: string }[] = [
+  { path: "LICENSE", rule: "urheber-spur", contains: "Copyright (c) 2026", why: "Die MIT-Lizenz verlangt, den Hinweis des ursprünglichen Urhebers zu behalten." },
+  { path: "extras/factory-status/server.py", rule: "nummer-im-kommentar", contains: "Ticket-Nummern in der Beschreibung", why: "Beispiele für die Ticket-Angaben, die die Statusseite auswerten muss." },
+];
+
+test("Neutralität: das Repo enthält nichts Projekt-Eigenes (Ausnahmen begründet und genutzt)", () => {
+  const root = join(import.meta.dirname, "..");
+  const files = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  const used = new Set<number>();
+  const left: string[] = [];
+  for (const path of files) {
+    const full = join(root, path);
+    if (!existsSync(full)) continue; // im Arbeitsstand gelöscht
+    const text = readFileSync(full, "utf8");
+    if (text.includes("\0")) continue; // Binärdatei
+    for (const f of neutralityFindings(path, text)) {
+      const i = NEUTRALITY_EXCEPTIONS.findIndex((e) => e.path === path && e.rule === f.rule && f.text.includes(e.contains));
+      if (i >= 0) used.add(i);
+      else left.push(`${f.path}:${f.line} [${f.rule}] ${f.text.slice(0, 120)}`);
+    }
+  }
+  assert.deepEqual(left, [], "Projekt-Eigenes gefunden");
+  const unused = NEUTRALITY_EXCEPTIONS.filter((_, i) => !used.has(i)).map((e) => `${e.path} [${e.rule}] ${e.contains}`);
+  assert.deepEqual(unused, [], "Ausnahme ohne Treffer: aus der Liste nehmen");
+});
