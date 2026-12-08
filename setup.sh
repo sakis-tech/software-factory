@@ -73,7 +73,7 @@ done
 # Den Verbesserungs-Lauf gibt es nicht mehr (die Retro nach jedem Merge übernimmt das): Überbleibsel wegräumen
 rm -f /usr/local/bin/factory-improve /var/lib/software-factory/improve-requested /var/lib/software-factory/improve-last
 rm -rf /var/lib/software-factory/improve-work
-printf '#!/bin/sh\n# Neue Version der Factory übernehmen (z. B. nach dem Merge eines Retro-PRs im Fork). Nur, wenn kein Bau läuft.\nset -e\ncd %s && git pull --ff-only && { [ ! -x scripts/install-skills.sh ] || ./scripts/install-skills.sh; } && docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null && systemctl restart software-factory && echo "Factory aktualisiert: $(git log -1 --format=%%s)"\n' "$FACTORY_DIR" > /usr/local/bin/factory-rollout
+printf '#!/bin/sh\n# Neue Version der Factory übernehmen (z. B. nach dem Merge einer Änderung im Factory-Repo). Nur, wenn kein Bau läuft.\nset -e\ncd %s && git pull --ff-only && { [ ! -x scripts/install-skills.sh ] || ./scripts/install-skills.sh; } && docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null && systemctl restart software-factory && echo "Factory aktualisiert: $(git log -1 --format=%%s)"\n' "$FACTORY_DIR" > /usr/local/bin/factory-rollout
 chmod +x /usr/local/bin/factory-rollout
 
 say "Runner als Dienst einrichten"

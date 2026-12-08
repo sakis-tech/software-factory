@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Beendet liegengebliebene Prozesse eines Arbeitsordners (Plan 1.6), z. B. Dev-Server oder Testläufe eines
+# Beendet liegengebliebene Prozesse eines Arbeitsordners, z. B. Dev-Server oder Testläufe eines
 # Teil-Agenten in seinem Worktree. Gewählt wird nur nach dem Arbeitsordner der Prozesse, nie nach Namen oder Mustern
-# im Befehl (das traf bei PROJ-11 die Factory selbst). Der eigene Prozess und seine Eltern bleiben immer verschont,
+# im Befehl (ein Muster kann die Factory selbst treffen, weil deren Befehlszeile dieselben Wörter enthält). Der eigene Prozess und seine Eltern bleiben immer verschont,
 # ebenso alles außerhalb des Ordners, also auch der Haupt-Agent in /work/repo.
 #
 #   factory-cleanup <ordner>      z. B. factory-cleanup /work/repo/.claude/worktrees/agent-1234

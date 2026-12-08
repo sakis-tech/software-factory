@@ -1,6 +1,6 @@
 # Matt Pococks Workflow in der Factory
 
-Die Factory arbeitet nach dem Entwicklungsworkflow von **Matt Pocock** und nutzt seine Skills aus [mattpocock/skills](https://github.com/mattpocock/skills) (MIT-Lizenz). Das ist der einzige Workflow dieses Forks (Einstellung `workflow: "pocock"`, Standard).
+Die Factory arbeitet nach dem Entwicklungsworkflow von **Matt Pocock** und nutzt seine Skills aus [mattpocock/skills](https://github.com/mattpocock/skills) (MIT-Lizenz). Das ist der einzige Workflow dieser Factory (Einstellung `workflow: "pocock"`, Standard).
 
 > Das ist eine Integration, Matt Pocock ist daran nicht beteiligt. Seine Skills entwickeln sich schnell weiter. Die Factory nutzt deshalb einen festen, getesteten Stand (siehe `image/Dockerfile`).
 
@@ -65,6 +65,6 @@ Bugs gehen auch ohne Spec: Issue mit Label `factory`, beschreiben, was falsch is
 ## Gut zu wissen
 
 - **Matts Skills, die nur Menschen starten dürfen** (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`), startet die Factory selbst, jeweils mit eigenem Aufruf und frischem Kontext. Ein Agent kann sie nicht von sich aus aufrufen.
-- **Die Zerlegung in Tickets fragt nicht nach.** In Matts Original segnest du sie im Chat ab. In der Factory entscheidet der Agent und schreibt die Zerlegung nur zur Info ins Issue.
+- **Die Zerlegung in Tickets fragt nicht nach.** In Matts eigenem Ablauf segnest du sie im Chat ab. In der Factory entscheidet der Agent und schreibt die Zerlegung nur zur Info ins Issue.
 - **Tickets bekommen kein Factory-Label.** Sie werden zusammen mit ihrer Spec in einem Lauf umgesetzt und beim Merge des Pull Requests geschlossen.
 - **Limits:** Sub-Agents arbeiten parallel. Das geht schneller, verbraucht aber auch schneller deine Claude-Limits.

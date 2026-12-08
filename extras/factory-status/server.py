@@ -3,7 +3,7 @@
 
 Quellen: systemd (Dienste), journalctl (Runner-Ereignisse), Docker (Job-Container),
 /var/lib/software-factory (Job-Ordner, Metriken), gh (Issue-Status).
-Lauscht nur auf 127.0.0.1; erreichbar über `tailscale serve` (nur im Tailnet).
+Lauscht nur auf 127.0.0.1; erreichbar über einen Proxy wie `tailscale serve`.
 """
 import json, os, re, subprocess, threading, time
 from datetime import datetime, timezone
@@ -50,7 +50,7 @@ FACTORY_DIR = Path(os.environ.get("FACTORY_DIR", "/opt/software-factory"))
 
 
 def skills():
-    """Skill-Stand: geprüfter Stand (skills.json im Fork), Vorab-Prüfung und monatliche Prüfung (beide vom Runner)."""
+    """Skill-Stand: geprüfter Stand (skills.json im Factory-Repo), Vorab-Prüfung und monatliche Prüfung (beide vom Runner)."""
     out = {"pinned": None, "gate": None, "update": None}
     try:
         p = json.loads((FACTORY_DIR / "skills.json").read_text())

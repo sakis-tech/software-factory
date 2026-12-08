@@ -51,9 +51,9 @@
       else say(`Speicher frei nach ${Math.round((Date.now() - start) / 1000)} s (${free} MB), ${what} starten jetzt.`);
       return free;
     }
-    // Vitest (Plan 1.5, nachgebessert nach PROJ-12): Auch eine Vitest-Suite startet erst, wenn genug Speicher frei
-    // ist. Bei PROJ-12 kam es zu 8 Speichermangel-Abbrüchen, während Teil-Agenten Vitest startete, als der Dev-Server
-    // eines Browser-Tests daneben wuchs. Nur der Hauptprozess wartet (nicht die Worker); keine Platz-Sperre.
+    // Vitest: Auch eine Vitest-Suite startet erst, wenn genug Speicher frei ist. Sonst kommt es zu Speichermangel-
+    // Abbrüchen, wenn Teil-Agenten Vitest starten, während der Dev-Server eines Browser-Tests daneben wächst.
+    // Nur der Hauptprozess wartet (nicht die Worker); keine Platz-Sperre.
     if (/[\\/]vitest[\\/]vitest\.mjs$/.test(script)) {
       if (process.env.FACTORY_VITEST_GATED) return;
       process.env.FACTORY_VITEST_GATED = "1";
@@ -61,10 +61,9 @@
       if (rest.some((a) => a === "--help" || a === "-h" || a === "--version" || a === "-v" || a === "list")) return;
       const num = (v, fallback) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Number(v) : fallback);
       const waitMinutes = num(process.env.FACTORY_E2E_MEM_WAIT_MINUTES, 15);
-      // Nachbesserung nach PROJ-13: Läuft gerade ein Browser-Test, wartet Vitest, bis er fertig ist (höchstens
-      // waitMinutes). Der freie Speicher beim Start sagt dann nichts: Der Dev-Server des Browser-Tests wächst erst
-      // danach auf mehrere GB (PROJ-13: Vitest startete 1 min nach dem Browser-Test bei genug freiem Speicher, kurz
-      // darauf 2 Speichermangel-Abbrüche). Belegt ist ein Platz, solange jemand die Sperre seiner Datei hält.
+      // Läuft gerade ein Browser-Test, wartet Vitest, bis er fertig ist (höchstens waitMinutes). Der freie Speicher
+      // beim Start sagt dann nichts: Der Dev-Server des Browser-Tests wächst erst danach auf mehrere GB.
+      // Belegt ist ein Platz, solange jemand die Sperre seiner Datei hält.
       const { spawnSync } = require("node:child_process");
       const dir = process.env.FACTORY_E2E_LOCK_DIR || "/tmp/factory-e2e";
       const e2eRunning = () => {
@@ -147,7 +146,7 @@
     fds.forEach((fd, i) => { if (i !== got) fs.closeSync(fd); });
     process.env.FACTORY_E2E_SLOT = String(got + 1);
 
-    // Speicher (Plan 1.5): Ein Platz allein reicht nicht, wenn daneben z. B. Vitest-Läufe der Teil-Agenten den
+    // Speicher: Ein Platz allein reicht nicht, wenn daneben z. B. Vitest-Läufe der Teil-Agenten den
     // Container füllen. Erst starten, wenn FACTORY_E2E_MIN_FREE_MB frei sind (gemessen an der cgroup, nicht `free`).
     // Höchstens FACTORY_E2E_MEM_WAIT_MINUTES warten, dann trotzdem starten, damit nichts endlos steht.
     const free = waitForMemory("Browser-Tests", num(process.env.FACTORY_E2E_MIN_FREE_MB, 3500), num(process.env.FACTORY_E2E_MEM_WAIT_MINUTES, 15));

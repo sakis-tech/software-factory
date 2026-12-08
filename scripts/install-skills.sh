@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Bringt Matt Pococks Skills auf dem Server auf den geprüften Stand (skills.json im Fork, software-factory#10):
+# Bringt Matt Pococks Skills auf dem Server auf den geprüften Stand (skills.json im Factory-Repo):
 # Plugin mattpocock-skills aus Matts eigenem Verzeichnis (Marketplace "mattpocock"), festgenagelt auf den Commit.
 # Entfernt das gleichnamige Plugin aus Anthropics Verzeichnis. Mehrfach ausführen ist ok: Was stimmt, bleibt.
 # Aufruf als der Nutzer, unter dem Runner und Chats laufen (auf dem Server root):  sudo ./scripts/install-skills.sh

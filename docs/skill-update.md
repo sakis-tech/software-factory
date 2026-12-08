@@ -22,20 +22,20 @@ Der Mensch wird nur gefragt, was er beurteilen kann: ob ein neuer Skill genutzt 
    - **Skill entfernt oder umbenannt**
    - **nur Chats** (betrifft die Factory nicht)
 
-   Ergebnis als Issue im Fork: „Skill-Update auf Stand vom …“, mit der Einordnung und dem Commit.
+   Ergebnis als Issue im Factory-Repo: „Skill-Update auf Stand vom …“, mit der Einordnung und dem Commit.
 2. **Nichts betroffen?** Dann bleibt es kurz: Im Issue „nichts zu tun, weil …“ festhalten, `skills.json` ändern (Schritt 4), ausrollen (Schritt 5), Prüf-Bau (Schritt 6).
-3. **Sonst wie ein Feature:** `/mattpocock-skills:grill-with-docs` (nur Fragen, die der Mensch beurteilen kann) → `/mattpocock-skills:to-spec` (Spec als Issue im Fork) → Umsetzung im Chat mit `/mattpocock-skills:tdd`.
+3. **Sonst wie ein Feature:** `/mattpocock-skills:grill-with-docs` (nur Fragen, die der Mensch beurteilen kann) → `/mattpocock-skills:to-spec` (Spec als Issue im Factory-Repo) → Umsetzung im Chat mit `/mattpocock-skills:tdd`.
    - Ein **entfernter oder umbenannter** Skill, den die Factory aufruft, blockiert das Update, bis die Anpassung fertig ist (Startskript, Workflow-, Phasen- und Schritt-Texte, `factorySkills`).
    - **Neue Skills** sind nach dem Update in den Chats sofort nutzbar. Die Factory setzt sie nur ein, wenn eine Spec das festlegt.
-4. **Ein Commit im Fork:** `skills.json` auf den neuen Commit (`commit` und `date`), dazu alle Anpassungen. Plugin-Stand und Factory-Anpassung gehen nur zusammen live.
-5. **Ausrollen in einem Rutsch, nur ohne laufenden Bau** (`docker ps --filter label=software-factory=1` ist leer): `/usr/local/bin/factory-rollout`. Das holt den Fork, bringt das Plugin mit `scripts/install-skills.sh` auf den neuen Stand, baut das Image und startet den Runner neu. Hat sich `setup-matt-pocock-skills` geändert, im Projekt `/mattpocock-skills:setup-matt-pocock-skills` erneut ausführen und das Ergebnis mit ausrollen.
+4. **Ein Commit im Factory-Repo:** `skills.json` auf den neuen Commit (`commit` und `date`), dazu alle Anpassungen. Plugin-Stand und Factory-Anpassung gehen nur zusammen live.
+5. **Ausrollen in einem Rutsch, nur ohne laufenden Bau** (`docker ps --filter label=software-factory=1` ist leer): `/usr/local/bin/factory-rollout`. Das holt den neuen Stand des Factory-Repos, bringt das Plugin mit `scripts/install-skills.sh` auf den neuen Stand, baut das Image und startet den Runner neu. Hat sich `setup-matt-pocock-skills` geändert, im Projekt `/mattpocock-skills:setup-matt-pocock-skills` erneut ausführen und das Ergebnis mit ausrollen.
 6. **Prüf-Bau:** der nächste Bau. Nachweis: `skillsRef` in `metrics.jsonl` ist der neue Commit, im Protokoll stehen die Aufrufe mit `mattpocock-skills:`, kein „Skill nicht gefunden“.
 7. **Retro** wie nach jedem Feature.
 8. Dem Menschen sagen: **„Bitte einen neuen Chat öffnen.“** Laufende Chats sehen den neuen Stand erst nach einem Neustart. Die Projektleitung startet den Chat-Dienst nicht selbst neu.
 
 ## Rückweg
 
-Je Update: den Commit im Fork zurücknehmen (`git revert <commit>`, push), dann ohne laufenden Bau `/usr/local/bin/factory-rollout`. Das bringt das Plugin wieder auf den alten geprüften Stand und die Factory auf den alten Fork-Stand.
+Je Update: den Commit im Factory-Repo zurücknehmen (`git revert <commit>`, push), dann ohne laufenden Bau `/usr/local/bin/factory-rollout`. Das bringt das Plugin wieder auf den alten geprüften Stand und die Factory auf den alten Stand.
 
 ## Vorab-Prüfung vor jedem Lauf
 
@@ -43,6 +43,6 @@ Vor jedem Lauf (Prüfung, Bau, Abnahme) prüft der Runner: Ist `mattpocock-skill
 
 Abhilfe in fast allen Fällen: `cd /opt/software-factory && sudo ./scripts/install-skills.sh`.
 
-## Rückweg für die Umstellung selbst (software-factory#10)
+## Rückweg für die Umstellung selbst
 
-Falls die Umstellung auf das Plugin zurückgenommen werden muss, nur ohne laufenden Bau: den Commit der Umstellung im Fork zurücknehmen (`git revert`, push), dann `/usr/local/bin/factory-rollout` (das Image hat danach wieder die eingebauten Skills) und `sudo ./setup.sh`. Auf dem Server das Plugin aus Anthropics Verzeichnis wieder installieren: `claude plugin install mattpocock-skills@claude-plugins-official`.
+Falls die Umstellung auf das Plugin zurückgenommen werden muss, nur ohne laufenden Bau: den Commit der Umstellung im Factory-Repo zurücknehmen (`git revert`, push), dann `/usr/local/bin/factory-rollout` (das Image hat danach wieder die eingebauten Skills) und `sudo ./setup.sh`. Auf dem Server das Plugin aus Anthropics Verzeichnis wieder installieren: `claude plugin install mattpocock-skills@claude-plugins-official`.

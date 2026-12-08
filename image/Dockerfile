@@ -36,7 +36,7 @@ RUN curl -fsSL https://claude.ai/install.sh | bash
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH=/home/pwuser/.local/bin:$PATH
 # Matt Pococks Skills sind nicht im Image: Der Runner bindet den Plugin-Ordner des geprüften Stands (skills.json)
-# vom Server nur lesend ein, das Startskript lädt ihn mit --plugin-dir (software-factory#10).
+# vom Server nur lesend ein, das Startskript lädt ihn mit --plugin-dir.
 
 WORKDIR /work
 ENTRYPOINT ["/factory/entrypoint.sh"]

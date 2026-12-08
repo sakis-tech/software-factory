@@ -110,7 +110,7 @@ fi
 # Ein Claude-Code-Aufruf. Alle Aufrufe eines Laufs landen hintereinander in /work/claude.jsonl.
 # step.sh schließt den Aufruf, wenn der Agent den Schritt fertig gemeldet hat, Claude Code aber wegen Hintergrund-Arbeit nicht endet.
 # Der Auftrag kommt über die Standard-Eingabe, nicht als Argument: Sonst steht er in der Prozessliste, und ein
-# `pgrep -f`/`pkill -f` eines Teil-Agenten mit Wörtern aus dem Auftrag trifft Claude Code selbst (PROJ-11, sakis-tech#145).
+# `pgrep -f`/`pkill -f` eines Teil-Agenten mit Wörtern aus dem Auftrag trifft Claude Code selbst.
 run_claude() {
   printf '%s' "$1" > /work/step-prompt.md
   /factory/step.sh claude -p \
@@ -178,7 +178,7 @@ $(step_text finish)"; CODE=$?
   # Eine Gesamtzeile für den Runner: Kosten, Schritte und Dauer aller Aufrufe zusammen.
   # total_cost_usd ist je Sitzung ein laufender Gesamtwert, und eine Sitzung schreibt mehrere result-Zeilen
   # (jede Hintergrund-Meldung startet einen neuen Zug). Darum je Sitzung nur den höchsten Wert zählen, sonst
-  # erscheint z. B. ein Bau für ~90 $ als ~1.500 $ (PROJ-10, sakis-tech#120).
+  # erscheint ein Bau um ein Vielfaches teurer, als er war.
   jq -s -c '[.[] | select(.type == "result" and .subtype != "factory-total")] | {type: "result", subtype: "factory-total",
       is_error: (map(.is_error // false) | any), num_turns: (map(.num_turns // 0) | add // 0),
       duration_ms: (map(.duration_ms // 0) | add // 0),

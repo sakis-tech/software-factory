@@ -15,7 +15,7 @@ FACTORY_DIR="${FACTORY_DIR:-/opt/software-factory}"
 # /retro nach jedem Merge (Pococks Skill, Name des Plugin-Befehls). Leer = aus.
 RETRO_CMD="${FACTORY_LEAD_RETRO_CMD-/mattpocock-skills:retro}"
 DATA_DIR="${FACTORY_DATA_DIR:-/var/lib/software-factory}"
-# Retro-Chats beenden, wenn sie so viele Stunden ruhen (Plan 3.4/1.2: jeder hält ~0,4 GB Speicher).
+# Retro-Chats beenden, wenn sie so viele Stunden ruhen (jeder hält Speicher, rund 0,4 GB).
 # Der Gesprächsverlauf bleibt erhalten (claude --resume). 0 = nie beenden.
 IDLE_HOURS="${FACTORY_LEAD_IDLE_HOURS:-6}"
 # Live-Update nach dem Merge: Datei im Projekt, die beschreibt, wie ein Update eingespielt wird (z. B. docs/betrieb.md).
@@ -92,7 +92,7 @@ Handbuch heißt: die Anweisungstexte für die Agenten. In der Factory alles unte
 1. Zuerst die letzte Änderung beurteilen. Such in beiden Repos den letzten Retro-Commit mit der Zeile "Gegriffen heißt:" (git log --grep "Gegriffen heißt") und prüfe ihn mit Zahlen aus factory-measure an den Läufen seither, nicht nach Eindruck. Gegriffen: bleibt. Kam nicht vor: bleibt. Nicht gegriffen: nicht selbst zurücknehmen, sondern dem Nutzer mit Empfehlung vorlegen; er sagt Ja oder Nein.
 2. Das Handbuch änderst du ohne Freigabe, aber nur nach einem echten Vorfall in den Läufen dieses Features. Einer reicht. Schärfe die Anweisung, die schon dazu da ist, statt eine zweite danebenzustellen. Nichts zu tun ist ein gültiges Ergebnis.
 3. Schreibweise im Handbuch: nur, was der Agent tun soll, wo nötig mit kurzem "weil". Keine Vorfall-Geschichten, keine Issue-Nummern, keine Zahlen aus Läufen. Jede Regel steht an genau einer Stelle.
-4. Die Notiz steht in der Commit-Nachricht, nicht im Handbuch: Vorfall, Stelle im Protokoll (Datei und Uhrzeit), eine Zeile "Gegriffen heißt: …" (woran die nächste Retro mit Zahlen erkennt, dass es wirkt). Commits in der Factory "Retro #$1: …" (Fork ist öffentlich: keine Projektnamen, Adressen oder Geheimnisse), im Projekt "chore(retro): …".
+4. Die Notiz steht in der Commit-Nachricht, nicht im Handbuch: Vorfall, Stelle im Protokoll (Datei und Uhrzeit), eine Zeile "Gegriffen heißt: …" (woran die nächste Retro mit Zahlen erkennt, dass es wirkt). Commits in der Factory "Retro #$1: …" (das Repo ist öffentlich: keine Projektnamen, Adressen oder Geheimnisse), im Projekt "chore(retro): …".
 5. Nie abschwächen und nie anfassen: Die Factory gibt nie selbst frei. Der Issue-Text (die Spec) wird nie geändert. Die Abnahme bleibt unabhängig. Bei Unklarheit wird gefragt. Neue Aufträge an die Factory (Spec-Issues) legst du nicht an. Die Maschine (runner/, image/, scripts/, extras/ der Factory, /etc/software-factory) änderst du nie.
 6. Alles andere (Code, Tests, Lint-Regeln, Test-Einstellungen des Projekts, Maschine) legst du dem Nutzer als Vorschlag vor: nach Schwere sortiert, in einfachem Deutsch (er ist kein Programmierer), je Vorschlag ein Satz Nutzen und deine Empfehlung. Umsetzen erst nach seinem Ja.
 7. Ausrollen: Projekt-Änderungen auf main pushen. Factory-Änderungen in $FACTORY_DIR auf main committen und pushen, dann /usr/local/bin/factory-rollout, aber nur, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer). Läuft einer, warte darauf (Monitor mit until-Schleife, Zeitgrenze 12 Stunden) und rolle danach aus.
@@ -119,7 +119,7 @@ act() { # $1 Nr, $2 Titel, $3 Status
   echo "$id" >> "$STATE_DIR/sessions/$1"
 }
 
-# Plan 3.4: Scheitert der Start eines Chats, geht das Ereignis nicht verloren. Der alte Stand wird zurückgeschrieben,
+# Scheitert der Start eines Chats, geht das Ereignis nicht verloren. Der alte Stand wird zurückgeschrieben,
 # dann versucht es der nächste Durchgang erneut, höchstens 5-mal je Ereignis.
 retry_later() { # $1 Stand-Datei, $2 alter Stand, $3 Ereignis (für Zähler und Log)
   local n_file="$STATE_DIR/retries/$(echo "$3" | tr -c 'a-zA-Z0-9-' '_')" n
@@ -134,7 +134,7 @@ retry_later() { # $1 Stand-Datei, $2 alter Stand, $3 Ereignis (für Zähler und 
   fi
 }
 
-# Plan 3.4: Retro-Chats ruhen nach ihrer Arbeit und halten Speicher. Beendet wird ein Chat nur,
+# Retro-Chats ruhen nach ihrer Arbeit und halten Speicher. Beendet wird ein Chat nur,
 # wenn Claude Code ihn als ruhend meldet (status idle) und sein Gesprächsprotokoll seit IDLE_HOURS unverändert ist.
 # Chats zu offenen Issues (Rückfrage, Review) bleiben, bis das Issue fertig ist (archive).
 reap_idle() {
@@ -208,7 +208,7 @@ while true; do
   while IFS=$'\t' read -r nr state reason title stage; do
     [ -n "$nr" ] || continue
     [ "$state" = "CLOSED" ] && stage="done"
-    # Plan 3.4: Ohne Merge geschlossen (nicht geplant, Duplikat) ist kein fertiges Feature: keine Retro.
+    # Ohne Merge geschlossen (nicht geplant, Duplikat) ist kein fertiges Feature: keine Retro.
     [ "$state" = "CLOSED" ] && [ "$reason" != "COMPLETED" ] && stage="closed"
     stage=${stage:-new}
     f="$STATE_DIR/stage/$nr"; old=$(cat "$f" 2>/dev/null || echo "")

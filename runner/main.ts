@@ -150,7 +150,7 @@ export function redact(text: string): string {
 // ---------- Dauerhafter Zustand pro Issue (nur für den Runner) ----------
 
 // seenUntil: Zeitstempel des neuesten Kommentars im letzten Auftrag an Prüfung oder Bau. Spätere Kommentare des Menschen
-// hat noch kein Agent bekommen, der danach handelt (Plan 2.1). Bleibt erhalten, wenn der übrige Zustand zurückgesetzt wird.
+// hat noch kein Agent bekommen, der danach handelt. Bleibt erhalten, wenn der übrige Zustand zurückgesetzt wird.
 type IssueState = { lostRetries?: number; shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string; pausedRun?: string; seenUntil?: string };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
@@ -314,9 +314,9 @@ async function syncBoard(cfg: Config, url: string, status: string, step?: string
   }
 }
 
-// ---------- Skill-Stand (Matt Pococks Plugin, software-factory#10) ----------
+// ---------- Skill-Stand (Matt Pococks Plugin) ----------
 // Es gibt nur einen Stand der Skills: das Plugin mattpocock-skills aus Matts Verzeichnis, festgenagelt auf den
-// geprüften Commit in skills.json (Fork). Vor jedem Lauf prüft der Runner, ob genau dieser Stand installiert ist.
+// geprüften Commit in skills.json (Factory-Repo). Vor jedem Lauf prüft der Runner, ob genau dieser Stand installiert ist.
 
 export type SkillsPin = { repo: string; marketplace: string; plugin: string; commit: string; date: string; branch: string; factorySkills: string[] };
 export type SkillsGate =
@@ -359,7 +359,7 @@ export function skillsGate(pin: SkillsPin, meta: string | null, dirExists: (p: s
   return { ok: true, dir: entry.installPath, ref: sha };
 }
 
-/** Geprüfter Stand aus dem Fork (skills.json). Die Server-Config kann ihn nicht überschreiben: Ein Stand wechselt nur per Commit. */
+/** Geprüfter Stand aus dem Factory-Repo (skills.json). Die Server-Config kann ihn nicht überschreiben: Ein Stand wechselt nur per Commit. */
 export function loadSkillsPin(path = join(FACTORY_DIR, "skills.json")): SkillsPin | null {
   try {
     const p = JSON.parse(readFileSync(path, "utf8"));
@@ -490,7 +490,7 @@ const scenarioDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, 
 export const e2eEnv = (cfg: Config) => [
   "-e", `FACTORY_E2E_MAX_RUNS=${cfg.e2e?.maxRuns ?? 1}`, "-e", `FACTORY_E2E_WORKERS=${cfg.e2e?.workers ?? 2}`, "-e", `FACTORY_E2E_MAX_MINUTES=${cfg.e2e?.maxMinutes ?? 30}`,
   "-e", `FACTORY_E2E_MIN_FREE_MB=${cfg.e2e?.minFreeMB ?? 3500}`, "-e", `FACTORY_E2E_MEM_WAIT_MINUTES=${cfg.e2e?.memWaitMinutes ?? 15}`,
-  // Plan 1.4: fester Wert für die Vitest-Worker; ohne Angabe richtet sich das Projekt selbst nach Speicher und Nachbarläufen.
+  // Fester Wert für die Vitest-Worker; ohne Angabe richtet sich das Projekt selbst nach Speicher und Nachbarläufen.
   ...(cfg.vitestWorkers && cfg.vitestWorkers > 0 ? ["-e", `FACTORY_VITEST_WORKERS=${cfg.vitestWorkers}`] : []),
 ];
 export const agentLimits = (cfg: Config) => [
@@ -498,7 +498,7 @@ export const agentLimits = (cfg: Config) => [
   ...(cfg.containerCpus && cfg.containerCpus > 0 ? ["--cpus", String(cfg.containerCpus)] : []),
 ];
 
-// ---------- Speicher je Lauf (Plan 1.1) ----------
+// ---------- Speicher je Lauf ----------
 // Nach dem Ende eines Containers ist seine cgroup weg. Deshalb liest jeder Durchlauf von tick() den Spitzenwert
 // (memory.peak, vom Kernel gehalten) und die Zahl der Speichermangel-Abbrüche (oom_kill) des laufenden Containers
 // und legt sie außerhalb des Job-Ordners ab (dort schreibt der Agent). finish() übernimmt sie in metrics.jsonl.
@@ -635,8 +635,8 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
   const dir = jobDir(cfg, repo, issue.number);
   mkdirSync(dir, { recursive: true });
   chownSync(dir, CONTAINER_UID, CONTAINER_UID);
-  // Plan 1.8: Ein grünes factory-verify aus dem Bau bleibt für die Abnahme als verify-build.json erhalten. Sie übernimmt
-  // es, wenn es auf demselben Commit lief, statt die Checks (7–11 Min.) neu zu starten. checkBuild() hat vorher
+  // Ein grünes factory-verify aus dem Bau bleibt für die Abnahme als verify-build.json erhalten. Sie übernimmt
+  // es, wenn es auf demselben Commit lief, statt die Checks neu zu starten. checkBuild() hat vorher
   // geprüft, dass es zum gepushten Stand passt.
   rmSync(join(dir, "verify-build.json"), { force: true });
   if (phase === "accept") {
@@ -644,7 +644,7 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
     if (built?.ok === true && typeof built.sha === "string") writeJobFile(join(dir, "verify-build.json"), JSON.stringify(built, null, 2));
   }
   for (const f of ["status.json", "verify.json", "verify.md"]) rmSync(join(dir, f), { force: true });
-  // Plan 2.1: Hinweise, die der Mensch während eines Laufs geschrieben hat, bekommt der nächste Prüf- oder Bau-Auftrag
+  // Hinweise, die der Mensch während eines Laufs geschrieben hat, bekommt der nächste Prüf- oder Bau-Auftrag
   // ausdrücklich genannt. Die Abnahme handelt nicht nach ihnen, darum bleiben sie für den Bau danach „ungelesen“.
   const unread = phase === "accept" ? [] : unreadHumanComments(cfg, issue, getState(cfg, repo, issue.number).seenUntil);
   if (unread.length) {
@@ -1063,7 +1063,7 @@ async function listPreviews(): Promise<Preview[]> {
   return result;
 }
 
-// publicUrl: eigene Adresse für Platz 1, wenn ein Proxy davor sitzt (z. B. `tailscale serve` auf Port 443 → 4001).
+// publicUrl: eigene Adresse für Platz 1, wenn ein Proxy davor sitzt (z. B. ein Proxy wie `tailscale serve` auf Port 443 → 4001).
 // Port, auf dem die App in der Vorschau läuft: Feld previewPort aus .factory/setup.json (Inhalt oder null, wenn die Datei fehlt).
 export function previewPort(setupJson: string | null): number {
   if (setupJson === null) return 3000;
@@ -1263,7 +1263,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     let lost = false;
     const marker = lastFactoryMarker(issue);
     const answered = humanCommentsSinceFactory(cfg, issue).length > 0;
-    // Plan 2.1: Ein Hinweis während des Laufs steht vor dem Abschluss-Kommentar der Factory und zählt sonst nicht.
+    // Ein Hinweis während des Laufs steht vor dem Abschluss-Kommentar der Factory und zählt sonst nicht.
     // Nach einem Fehlschlag oder im Review löst er wie ein neuer Kommentar den nächsten Lauf aus.
     const noted = answered || unreadHumanComments(cfg, issue, getState(cfg, repo, issue.number).seenUntil).length > 0;
     if (current === "new") phase = "check";

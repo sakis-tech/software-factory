@@ -24,8 +24,8 @@ if ! CHECKS=$(jq -er '.checks | select(type == "object") | to_entries | map(sele
 fi
 
 SHA=$(git rev-parse HEAD)
-# Volle Ausgabe je Check (nach PROJ-13): verify.json und die Konsole zeigen nur die letzten 25 Zeilen. Ohne Datei
-# musste der Bau rote Browser-Tests ein zweites Mal laufen lassen, nur um zu sehen, welcher Test rot war (je ~20 min).
+# Volle Ausgabe je Check: verify.json und die Konsole zeigen nur die letzten 25 Zeilen. Ohne Datei müsste der Bau
+# rote Browser-Tests ein zweites Mal laufen lassen, nur um zu sehen, welcher Test rot war.
 LOGDIR="$WORKDIR/verify-logs"
 rm -rf "$LOGDIR"; mkdir -p "$LOGDIR"
 RESULTS="[]"; FAILED=0

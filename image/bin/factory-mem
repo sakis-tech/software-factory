@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Speicher dieses Containers (Plan 1.5). `free` zeigt im Container den ganzen Host (z. B. 24 GB) und taugt hier nicht.
+# Speicher dieses Containers. `free` zeigt im Container den ganzen Host (z. B. 24 GB) und taugt hier nicht.
 # Maßgeblich ist die Grenze der cgroup: belegt = anon + shmem (nicht freigebbar), frei = Grenze - belegt.
 #
 #   factory-mem          kurze Übersicht plus die 5 größten Prozesse

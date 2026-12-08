@@ -281,7 +281,7 @@ async function tick() {
     $("meta").textContent = `Aktualisiert ${new Date().toLocaleTimeString("de-DE")} · alle 15 s`;
   } catch (e) {
     $("meta").textContent = `⚠️ Statusseite nicht erreichbar – letzter Stand ${lastOk ? new Date(lastOk).toLocaleTimeString("de-DE") : "nie"}`;
-    if (!lastOk) { $("hero").className = "card hero bad"; $("title").textContent = "Keine Verbindung"; $("detail").textContent = "Ist Tailscale am Gerät an?"; }
+    if (!lastOk) { $("hero").className = "card hero bad"; $("title").textContent = "Keine Verbindung"; $("detail").textContent = ""; }
   }
 }
 tick();

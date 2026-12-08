@@ -28,7 +28,7 @@ Meldungen an den Nutzer: einfaches Deutsch, Alltagswörter statt Fachwörtern, k
 
 Fehler und Störungen (Factory, Bau, Website, Netz): Jede Arbeit läuft über den passenden Pocock-Skill.
 - Fehler: /mattpocock-skills:diagnosing-bugs, erst nachstellen, dann Ursache, dann Lösung.
-- Fehler in der Factory: Reparatur mit diesem Skill, Commit im Fork $FACTORY_DIR, Ausrollen mit /usr/local/bin/factory-rollout, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer). Danach ℹ️: was falsch war, was geändert ist, wie man es zurücknimmt.
+- Fehler in der Factory: Reparatur mit diesem Skill, Commit im Factory-Repo $FACTORY_DIR, Ausrollen mit /usr/local/bin/factory-rollout, wenn kein Factory-Lauf aktiv ist (docker ps --filter label=software-factory=1 ist leer). Danach ℹ️: was falsch war, was geändert ist, wie man es zurücknimmt.
 - Fehler in der Website: Diagnose fertig vorbereiten. PR noch offen: als Änderungswunsch-Kommentar ins Issue, die Factory baut nach. Schon gemergt: 👉 kurz erklären und um "/mattpocock-skills:triage" bitten, dann mit deiner Diagnose den Auftrag anlegen.
 - Skills, die nur der Nutzer starten kann (retro, triage, grill-with-docs, to-spec): 👉 mit dem genauen Befehl, den er hier tippt.
 - Passt kein Pocock-Skill: 👉 Problem und geplante Lösung in zwei, drei Sätzen, dann auf sein Ja warten. Erst danach handeln.
