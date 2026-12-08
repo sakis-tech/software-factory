@@ -337,8 +337,9 @@ export function skillsGate(pin: SkillsPin, meta: string | null, dirExists: (p: s
     reason: `Matt Pococks Skills (Plugin \`${pin.plugin}@${pin.marketplace}\`) sind auf dem Server nicht installiert.${extra}`,
     fix: `Plugin auf den geprüften Stand \`${short(pin.commit)}\` bringen: \`${SKILLS_FIX}\``,
   });
+  if (meta === null) return missing();
   let plugins: Record<string, any[]> = {};
-  try { plugins = JSON.parse(meta ?? "").plugins ?? {}; } catch { return missing(" (Plugin-Metadaten von Claude Code nicht lesbar)"); }
+  try { plugins = JSON.parse(meta).plugins ?? {}; } catch { return missing(" (Plugin-Metadaten von Claude Code nicht lesbar)"); }
   if (!plugins || typeof plugins !== "object") return missing(" (Plugin-Metadaten von Claude Code nicht lesbar)");
   const entries = plugins[`${pin.plugin}@${pin.marketplace}`] ?? [];
   const entry = entries.find((e) => e?.scope === "user") ?? entries[0];
@@ -365,13 +366,16 @@ export function loadSkillsPin(path = join(FACTORY_DIR, "skills.json")): SkillsPi
     return typeof p?.commit === "string" && /^[0-9a-f]{40}$/.test(p.commit) ? p : null;
   } catch { return null; }
 }
-const pluginsMetaPath = () => join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "plugins", "installed_plugins.json");
+/** Plugin-Metadaten von Claude Code auf dem Server (null, wenn es die Datei nicht gibt) */
+function readPluginsMeta(): string | null {
+  try { return readFileSync(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "plugins", "installed_plugins.json"), "utf8"); } catch { return null; }
+}
 const skillsGateFile = (cfg: Config) => join(cfg.dataDir, "state", "skills-gate.json");
 
 /** Vorab-Prüfung für diesen Durchgang. Hält das Ergebnis für die Statusseite fest und schreibt Wechsel ins Journal. */
 function checkSkills(cfg: Config): SkillsGate {
   const pin = loadSkillsPin();
-  const gate: SkillsGate = pin ? skillsGate(pin, (() => { try { return readFileSync(pluginsMetaPath(), "utf8"); } catch { return null; } })())
+  const gate: SkillsGate = pin ? skillsGate(pin, readPluginsMeta())
     : { ok: false, key: "pin", reason: "Der geprüfte Skill-Stand (skills.json im Factory-Ordner) fehlt oder ist ungültig.", fix: `Factory-Ordner auf den Stand von GitHub bringen: \`cd ${FACTORY_DIR} && git status\`` };
   let prev: any = null;
   try { prev = JSON.parse(readFileSync(skillsGateFile(cfg), "utf8")); } catch {}

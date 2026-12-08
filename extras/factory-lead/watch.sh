@@ -180,8 +180,8 @@ skills_notice() {
   [ "$sha" = "$seen" ] && return 0
   n_file="$STATE_DIR/retries/skills-$sha"; mkdir -p "$STATE_DIR/retries"
   n=$(( $(cat "$n_file" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$n_file"
-  [ "$n" -le 5 ] || return 0
-  info=$(jq -r '.notice | "Stand vom \(.date[0:10]) (\(.sha[0:7])), \(.ahead) Änderungen seit dem geprüften Stand, Factory-Skills betroffen: \(if .affected then "ja (" + (.affectedSkills | join(", ")) + ")" else "nein" end)"' "$f")
+  if [ "$n" -gt 5 ]; then [ "$n" = 6 ] && log "Skills: Chat-Start für neuen Stand ${sha:0:7} 5-mal fehlgeschlagen, aufgegeben (Statusseite zeigt ihn weiter)"; return 0; fi
+  info=$(jq -r '.notice | "Stand vom \((.date // "?")[0:10]) (\(.sha[0:7])), \(.ahead) Änderungen seit dem geprüften Stand, Factory-Skills betroffen: \(if .affected then "ja (" + (.affectedSkills | join(", ")) + ")" else "nein" end)"' "$f")
   if start_chat "retro-skills-${sha:0:7}" "Skills: neuer Stand ${sha:0:7}" "$(cat <<EOF2
 Du bist die Projektleitung (siehe CLAUDE.md und dein Gedächtnis). Dieser Chat wurde automatisch vom Factory-Wächter gestartet.
 
