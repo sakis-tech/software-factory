@@ -1048,6 +1048,7 @@ const INTERNAL_PORT = (slot: number) => 5000 + slot; // nur lokal, dahinter läu
 let caddyHash: string | null = null;
 let caddyFresh = false; // Caddy einmal pro Runner-Start neu aufsetzen (Konfiguration kann sich geändert haben)
 const previewNoticePosted = new Set<string>();
+const badPortSha = new Map<string, string>(); // "repo#issue" → Stand mit ungültigem previewPort
 
 type Preview = { name: string; repo: string; issue: number; sha: string; slot: number; running: boolean };
 
@@ -1063,6 +1064,18 @@ async function listPreviews(): Promise<Preview[]> {
 }
 
 // publicUrl: eigene Adresse für Platz 1, wenn ein Proxy davor sitzt (z. B. `tailscale serve` auf Port 443 → 4001).
+// Port, auf dem die App in der Vorschau läuft: Feld previewPort aus .factory/setup.json (Inhalt oder null, wenn die Datei fehlt).
+export function previewPort(setupJson: string | null): number {
+  if (setupJson === null) return 3000;
+  let setup: any;
+  try { setup = JSON.parse(setupJson); } catch { return 3000; } // kaputte setup.json meldet schon factory-verify
+  const port = setup?.previewPort;
+  if (port === undefined) return 3000;
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw new Error(`.factory/setup.json: previewPort muss eine ganze Zahl von 1 bis 65535 sein, ist aber ${JSON.stringify(port)}`);
+  return port;
+}
+
 export const previewLink = (cfg: Config, slot: number) =>
   slot === 1 && cfg.preview?.publicUrl ? cfg.preview.publicUrl
   : cfg.preview?.domain ? `https://${cfg.preview.domain}:${PREVIEW_PORT(slot)}` : `http://${cfg.preview?.host}:${PREVIEW_PORT(slot)}`;
@@ -1123,6 +1136,7 @@ async function syncPreviews(cfg: Config, repo: string, issues: Issue[]) {
 
   for (const [issueNr, pr] of wanted) {
     if (previews.some((p) => p.issue === issueNr)) continue;
+    if (badPortSha.get(`${repo}#${issueNr}`) === pr.sha) continue; // schon gemeldet, erst ein neuer Stand versucht es wieder
     const slot = Array.from({ length: max }, (_, i) => i + 1).find((s) => !usedSlots.has(s));
     if (!slot) { log("preview:no-slot", { repo, issue: issueNr }); continue; }
     usedSlots.add(slot);
@@ -1139,11 +1153,24 @@ async function syncPreviews(cfg: Config, repo: string, issues: Issue[]) {
       "-v", `${src}:/src`, "--entrypoint", "bash", image, "-c",
       `gh auth setup-git >/dev/null && gh repo clone "$REPO" /src/app -- --quiet --depth 1 --branch "$BRANCH"`], { GH_TOKEN: ghToken });
 
+    // Port der App aus dem geholten Stand; ungültig → für diesen Stand keine Vorschau, Meldung im Log
+    const setupFile = join(src, "app", ".factory", "setup.json");
+    let port: number;
+    try {
+      port = previewPort(existsSync(setupFile) ? readFileSync(setupFile, "utf8") : null);
+    } catch (e) {
+      log("preview:bad-port", { repo, issue: issueNr, sha: pr.sha, error: (e as Error).message });
+      badPortSha.set(`${repo}#${issueNr}`, pr.sha);
+      rmSync(src, { recursive: true, force: true });
+      usedSlots.delete(slot);
+      continue;
+    }
+
     // 2. … und die App ohne jegliche Zugangsdaten starten
     await docker(["run", "-d", "--name", name,
       "--label", "sf.preview=1", "--label", `sf.repo=${repo}`, "--label", `sf.issue=${issueNr}`,
       "--label", `sf.sha=${pr.sha}`, "--label", `sf.slot=${slot}`,
-      "-p", `127.0.0.1:${INTERNAL_PORT(slot)}:3000`,
+      "-p", `127.0.0.1:${INTERNAL_PORT(slot)}:${port}`, "-e", `PORT=${port}`,
       "--memory", cfg.preview.memory ?? "1500m", "--pids-limit", "2048",
       // Die Adresse, die der Mensch öffnet: für Links, die die App selbst baut (z. B. in Mails). Keine Zugangsdaten.
       "-e", `PREVIEW_PUBLIC_URL=${previewLink(cfg, slot)}`,

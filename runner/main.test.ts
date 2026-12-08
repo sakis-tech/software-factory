@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   parseMemory, mergeMemory,
-  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, e2eEnv, humanCommentsSinceFactory, unreadHumanComments, latestCommentAt, lastFactoryMarker, readJobFile, redact,
+  activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, previewPort, e2eEnv, humanCommentsSinceFactory, unreadHumanComments, latestCommentAt, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, skillsGate, skillsUpdateDue, skillsUpdateNext, type Config,
 } from "./main.ts";
 
@@ -171,6 +171,23 @@ test("Caddy: mit Domain HTTPS, ohne Domain nur HTTP", () => {
   const plain = caddyConfig(cfg({ preview: { host: "1.2.3.4", password: "x" } }), [1], "HASH");
   assert.ok(plain.includes("auto_https off"));
   assert.ok(plain.includes(":4001 {"));
+});
+
+test("Vorschau-Port: ohne setup.json gilt 3000", () => {
+  assert.equal(previewPort(null), 3000);
+});
+
+test("Vorschau-Port: ohne Feld previewPort gilt 3000, ein gültiger Wert gilt", () => {
+  assert.equal(previewPort('{"install":"npm ci"}'), 3000);
+  assert.equal(previewPort('{"previewPort":8080}'), 8080);
+  assert.equal(previewPort('{"previewPort":1}'), 1);
+  assert.equal(previewPort('{"previewPort":65535}'), 65535);
+});
+
+test("Vorschau-Port: ungültiger Wert ergibt einen Fehler mit Feldname und Wert", () => {
+  for (const [value, shown] of [["0", "0"], ["65536", "65536"], ['"8080"', '"8080"'], ['"abc"', '"abc"'], ["80.5", "80.5"], ['""', '""'], ["null", "null"]]) {
+    assert.throws(() => previewPort(`{"previewPort":${value}}`), (e: Error) => e.message.includes("previewPort") && e.message.includes(shown), `Wert ${value}`);
+  }
 });
 
 // ---------- factory-verify ----------
