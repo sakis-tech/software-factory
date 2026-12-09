@@ -7,10 +7,13 @@
 //   factory-measure --json             Rohdaten als JSON
 //
 // Quellen: <dataDir>/archive/<owner>__<repo>__<n>/<zeit>__<phase>.jsonl (stream-json von claude -p)
-// und <dataDir>/metrics.jsonl (Dauer, Speicher-Abbrüche). dataDir: FACTORY_DATA_DIR, Standard /var/lib/software-factory.
+// und <dataDir>/metrics.jsonl (Dauer, Speicher-Abbrüche, Speicherspitzen). dataDir: FACTORY_DATA_DIR, Standard /var/lib/software-factory.
+// Am Ende steht der Abschnitt „Speicher“: Vorschlag für containerMemory aus den letzten zwei fertigen Features
+// (immer diese zwei, unabhängig von --issue/--seit). Nur für Tests: FACTORY_CONFIG (Server-Einstellung) und FACTORY_RAM_MB.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { adviceText, memoryAdvice, type MemoryAdvice } from "./memory-advice.ts";
 
 const dataDir = process.env.FACTORY_DATA_DIR ?? "/var/lib/software-factory";
 const argv = process.argv.slice(2);
@@ -104,14 +107,34 @@ function analyse(path: string, phase: string, issue: number): Omit<RunStats, "fi
   return { rejectedHelperCmds, patternKills, maxParallelHelpers, verifyRounds, onlyViaTests, guardViolations };
 }
 
-type Metric = { t: string; issue: number; repo: string; phase: string; mode?: string; seconds?: number; oomKill?: number };
+type Metric = { t: string; issue: number; repo: string; phase: string; mode?: string; seconds?: number; oomKill?: number; anonPeakMB?: number | null };
 const metrics: Metric[] = existsSync(join(dataDir, "metrics.jsonl"))
   ? readFileSync(join(dataDir, "metrics.jsonl"), "utf8").split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } })
   : [];
 
+// Speicher-Vorschlag: fertige Features = Features im Archiv, die jüngsten zwei nach ihrem letzten Lauf
+function memorySection(all: { repo: string; issue: number; runs: { t: string }[] }[]): { advice?: MemoryAdvice; text: string } {
+  try {
+    const cfg = JSON.parse(readFileSync(process.env.FACTORY_CONFIG ?? "/etc/software-factory/config.json", "utf8"));
+    const ramMB = Number(process.env.FACTORY_RAM_MB) ||
+      Math.floor(Number(readFileSync("/proc/meminfo", "utf8").match(/^MemTotal:\s+(\d+)/m)?.[1]) / 1024);
+    const done = [...all].sort((a, b) => (a.runs.at(-1)?.t ?? "").localeCompare(b.runs.at(-1)?.t ?? ""));
+    const features = done.map((f) => metrics.filter((m) => m.issue === f.issue && m.repo === f.repo).map((m) => m.anonPeakMB));
+    const advice = memoryAdvice({ ramMB, preview: cfg.preview ?? null, containerMemory: String(cfg.containerMemory), features });
+    return { advice, text: adviceText(advice) };
+  } catch (e) {
+    return { text: `Speicher: kein Vorschlag möglich (${(e as Error).message}).` };
+  }
+}
+const printMemory = (m: { text: string }) => console.log(`\nSpeicher\n${m.text}`);
+
 const archive = join(dataDir, "archive");
-if (!existsSync(archive)) { console.log(`Kein Archiv unter ${archive}.`); process.exit(0); }
-const features = readdirSync(archive).filter((d) => /__\d+$/.test(d)).map((dir) => {
+if (!existsSync(archive)) {
+  console.log(`Kein Archiv unter ${archive}.`);
+  if (!asJson) printMemory(memorySection([]));
+  process.exit(0);
+}
+const allFeatures = readdirSync(archive).filter((d) => /__\d+$/.test(d)).map((dir) => {
   const [owner, repo, nr] = dir.split("__");
   const issue = Number(nr);
   const runs: RunStats[] = readdirSync(join(archive, dir)).filter((f) => f.endsWith(".jsonl")).sort().map((file) => {
@@ -122,7 +145,9 @@ const features = readdirSync(archive).filter((d) => /__\d+$/.test(d)).map((dir) 
     return { file, phase, t, mode: met?.mode, seconds: met?.seconds, oomKill: met?.oomKill, ...analyse(join(archive, dir, file), phase, issue) };
   });
   return { repo: `${owner}/${repo}`, issue, start: runs[0]?.t ?? "", runs };
-}).filter((f) => f.runs.length && (!onlyIssue || String(f.issue) === onlyIssue) && (!since || f.start >= since))
+});
+const memory = memorySection(allFeatures.filter((f) => f.runs.length));
+const features = allFeatures.filter((f) => f.runs.length && (!onlyIssue || String(f.issue) === onlyIssue) && (!since || f.start >= since))
   .sort((a, b) => a.start.localeCompare(b.start));
 
 const sum = (xs: (number | undefined | null)[]) => xs.reduce<number>((a, x) => a + (x ?? 0), 0);
@@ -144,8 +169,8 @@ const summary = features.map((f) => {
   };
 });
 
-if (asJson) { console.log(JSON.stringify({ features, summary }, null, 2)); process.exit(0); }
-if (!summary.length) { console.log("Keine archivierten Features im gewählten Bereich."); process.exit(0); }
+if (asJson) { console.log(JSON.stringify({ features, summary, memory }, null, 2)); process.exit(0); }
+if (!summary.length) { console.log("Keine archivierten Features im gewählten Bereich."); printMemory(memory); process.exit(0); }
 console.table(summary);
 if (onlyIssue) {
   console.table(features.flatMap((f) => f.runs.map((r) => ({
@@ -156,3 +181,4 @@ if (onlyIssue) {
 }
 console.log("Erklärung: abgelehnte Befehle = Ablehnungen des Worktree-Schutzes bei Teil-Agenten; per Muster = pkill/killall/kill $(pgrep …);");
 console.log("Runden Pflicht-Checks = Aufrufe von factory-verify durch den Haupt-Agenten; nur über Tests = Szenarien mit ⚠️ im Abnahmebericht.");
+printMemory(memory);

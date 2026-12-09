@@ -12,6 +12,7 @@ import {
   activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, previewPort, e2eEnv, humanCommentsSinceFactory, unreadHumanComments, latestCommentAt, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, skillsGate, skillsUpdateDue, skillsUpdateNext, type Config,
 } from "./main.ts";
+import { memoryAdvice, parseMemoryMB } from "../scripts/memory-advice.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "sf-test-"));
 const cfg = (extra: Partial<Config> = {}): Config => ({
@@ -943,4 +944,83 @@ test("Neutralität: das Repo enthält nichts Projekt-Eigenes (Ausnahmen begründ
   assert.deepEqual(left, [], "Projekt-Eigenes gefunden");
   const unused = NEUTRALITY_EXCEPTIONS.filter((_, i) => !used.has(i)).map((e) => `${e.path} [${e.rule}] ${e.contains}`);
   assert.deepEqual(unused, [], "Ausnahme ohne Treffer: aus der Liste nehmen");
+});
+
+// ---------- Speicher-Vorschlag ----------
+
+test("Speicher-Angaben im Docker-Format: g, m, k und Zahl ohne Einheit (Bytes); ungültig → Fehler mit dem Wert", () => {
+  assert.equal(parseMemoryMB("3g"), 3072);
+  assert.equal(parseMemoryMB("1500m"), 1500);
+  assert.equal(parseMemoryMB("2048k"), 2);
+  assert.equal(parseMemoryMB("1073741824"), 1024);
+  assert.throws(() => parseMemoryMB("drei"), /„drei“/);
+  assert.throws(() => parseMemoryMB("1.5g"), /„1\.5g“/);
+});
+
+const GB = 1024;
+const install = (ramGB: number, preview?: { memory?: string; max?: number }) =>
+  memoryAdvice({ ramMB: ramGB * GB, preview, containerMemory: "3g" });
+
+test("Startwert: RAM minus 3 GB System minus Vorschau-Speicher × Zahl, auf ganze GB abgerundet", () => {
+  assert.deepEqual(install(16, {}), { kind: "suggest", gb: 11, capGb: 11 }); // Vorschau ohne Angabe: 1,5 GB
+  assert.deepEqual(install(16, { memory: "3g" }), { kind: "suggest", gb: 10, capGb: 10 });
+  assert.deepEqual(install(14, { memory: "3g" }), { kind: "suggest", gb: 8, capGb: 8 });
+  assert.deepEqual(install(16), { kind: "suggest", gb: 13, capGb: 13 }); // ohne Vorschau nichts abgezogen
+  assert.deepEqual(install(20, { memory: "3g", max: 2 }), { kind: "suggest", gb: 11, capGb: 11 });
+});
+
+test("Startwert unter 8 GB: Maschine zu klein, mit Fehlmenge; vorgeschlagen wird trotzdem nur der Startwert", () => {
+  assert.deepEqual(install(12, { memory: "3g" }), { kind: "too-small", capGb: 6, needGb: 8, missingGb: 2, suggestGb: 6 });
+});
+
+const afterBuilds = (ramGB: number, previewMemory: string, set: string, features: (number | null | undefined)[][]) =>
+  memoryAdvice({ ramMB: ramGB * GB, preview: { memory: previewMemory }, containerMemory: set, features });
+
+test("Nach Bauten: höchste Spitze der letzten zwei Features + 25 %, aufgerundet; Senken wird vorgeschlagen", () => {
+  assert.deepEqual(afterBuilds(14, "3g", "9g", [[5980, 2000], [5123]]), { kind: "suggest", gb: 8, capGb: 8, setGb: 9, needGb: 8 });
+});
+
+test("Nach Bauten: Bedarf über dem Deckel → Maschine zu klein für dieses Projekt, mit Fehlmenge, ohne Vorschlag", () => {
+  assert.deepEqual(afterBuilds(12, "2g", "7g", [[5980], [5123]]), { kind: "too-small", capGb: 7, needGb: 8, missingGb: 1, setGb: 7 });
+});
+
+test("Nach Bauten: Abstand zum eingestellten Wert unter 1 GB → passt; ab 1 GB auch Anheben", () => {
+  assert.deepEqual(afterBuilds(14, "3g", "8g", [[5980], [5123]]), { kind: "fits", setGb: 8, needGb: 8 });
+  assert.deepEqual(afterBuilds(14, "3g", "7500m", [[5980], [5123]]), { kind: "fits", setGb: 7500 / 1024, needGb: 8 });
+  assert.deepEqual(afterBuilds(16, "3g", "6g", [[5980], [5123]]), { kind: "suggest", gb: 8, capGb: 10, setGb: 6, needGb: 8 });
+});
+
+test("Nach Bauten: weniger als zwei Features mit Messung → zu wenig Messdaten; Läufe ohne Messung zählen nicht als 0", () => {
+  assert.deepEqual(afterBuilds(14, "3g", "8g", [[5980]]), { kind: "too-few-data", features: 1 });
+  assert.deepEqual(afterBuilds(14, "3g", "8g", [[5980], [null, undefined]]), { kind: "too-few-data", features: 1 });
+  assert.deepEqual(afterBuilds(14, "3g", "8g", []), { kind: "too-few-data", features: 0 });
+  // Ältere Features zählen nicht: 9000 MB liegt drei Features zurück; ein Feature ohne Messung wird übersprungen
+  assert.deepEqual(afterBuilds(14, "3g", "8g", [[9000], [5980, null], [], [5123]]), { kind: "fits", setGb: 8, needGb: 8 });
+});
+
+test("factory-measure: Speicher-Abschnitt und JSON-Feld nehmen die zwei Features mit dem jüngsten letzten Lauf, Filter ändern daran nichts", () => {
+  const data = tmp();
+  const run = (issue: number, t: string, phase: string, anonPeakMB: number | null) => {
+    const dir = join(data, "archive", `o__r__${issue}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${t.replace(/:/g, "-").replace(".", "-")}__${phase}.jsonl`), "{}\n");
+    return JSON.stringify({ t, repo: "o/r", issue, phase, seconds: 60, oomKill: 0, ...(anonPeakMB === null ? {} : { anonPeakMB }) });
+  };
+  writeFileSync(join(data, "metrics.jsonl"), [
+    run(10, "2026-12-01T10:00:00.000Z", "build", null), // ältere Metrik ohne Messung
+    run(11, "2026-12-02T10:00:00.000Z", "build", 9000), // letzter Lauf liegt am weitesten zurück: zählt nicht
+    run(12, "2026-12-03T10:00:00.000Z", "build", 5980),
+    run(10, "2026-12-06T10:00:00.000Z", "accept", 5123),
+  ].join("\n") + "\n");
+  const conf = join(data, "config.json");
+  writeFileSync(conf, JSON.stringify({ containerMemory: "9g", preview: { memory: "3g" } }));
+  const measure = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "..", "scripts", "factory-measure.ts"), ...args], {
+    env: { ...process.env, FACTORY_DATA_DIR: data, FACTORY_CONFIG: conf, FACTORY_RAM_MB: String(14 * 1024) }, encoding: "utf8",
+  });
+  const text = measure();
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /Speicher[\s\S]*Speicher-Grenze von 9 GB auf 8 GB ändern\?/);
+  const json = JSON.parse(measure("--json", "--issue", "11").stdout);
+  assert.deepEqual(json.memory.advice, { kind: "suggest", gb: 8, capGb: 8, setGb: 9, needGb: 8 });
+  assert.match(json.memory.text, /von 9 GB auf 8 GB/);
 });

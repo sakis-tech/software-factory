@@ -42,7 +42,8 @@ fi
 
 say "Konfiguration unter $CONF_DIR"
 install -d -m 700 "$CONF_DIR"
-[ -f "$CONF_DIR/config.json" ] || { cp factory.config.example.json "$CONF_DIR/config.json"; echo "  Vorlage angelegt: $CONF_DIR/config.json (bitte anpassen)"; }
+NEW_CONF=0
+[ -f "$CONF_DIR/config.json" ] || { cp factory.config.example.json "$CONF_DIR/config.json"; NEW_CONF=1; echo "  Vorlage angelegt: $CONF_DIR/config.json (bitte anpassen)"; }
 [ -f "$CONF_DIR/secrets.env" ] || { touch "$CONF_DIR/secrets.env"; chmod 600 "$CONF_DIR/secrets.env"; }
 install -d /var/lib/software-factory/jobs
 # Vorschau: Server-IP und zufälliges Passwort eintragen, falls noch "AUTO"
@@ -55,6 +56,34 @@ if jq -e '.preview.host == "AUTO" or .preview.password == "AUTO"' "$CONF_DIR/con
   echo "  Für HTTPS (empfohlen): eine Subdomain auf $IP zeigen lassen und unter preview.domain eintragen (siehe docs/einrichtung.md)"
 fi
 docker pull -q caddy:2-alpine >/dev/null
+
+say "Speicher der Agent-Container"
+# Startwert aus dem RAM dieser Maschine (in einem Container dessen Grenze), Rechenweg in docs/einstellungen.md.
+# Gefragt wird nur bei neu angelegter Einstellung und mit Terminal, sonst ändert sich nichts.
+RAM_MB=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
+SET_MEM=$(jq -r '.containerMemory // "3g"' "$CONF_DIR/config.json")
+ADVICE=$(/root/.bun/bin/bun scripts/memory-advice.ts "$RAM_MB" "$(jq -c '.preview // null' "$CONF_DIR/config.json")" "$SET_MEM") || ADVICE='{"gb":null,"text":"Kein Speicher-Vorschlag (Rechenteil nicht ausführbar)."}'
+SUGGEST=$(echo "$ADVICE" | jq -r '.gb // empty')
+ADVICE_TEXT=$(echo "$ADVICE" | jq -r .text)
+if [ "$NEW_CONF" = 1 ]; then
+  echo "  $ADVICE_TEXT"
+  if [ -n "$SUGGEST" ] && [ -t 0 ]; then
+    read -r -p "  Speicher-Grenze auf ${SUGGEST} GB setzen? [J/n] " ANSWER || ANSWER=n
+    case "$ANSWER" in
+      ""|j|J|ja|Ja)
+        TMP=$(mktemp)
+        jq --arg m "${SUGGEST}g" '.containerMemory = $m' "$CONF_DIR/config.json" > "$TMP" && mv "$TMP" "$CONF_DIR/config.json" && chmod 600 "$CONF_DIR/config.json"
+        echo "  Eingestellt: containerMemory = ${SUGGEST}g" ;;
+      *) echo "  Unverändert: containerMemory = $SET_MEM (Wert der Vorlage)" ;;
+    esac
+  else
+    echo "  Unverändert: containerMemory = $SET_MEM (ohne Terminal wird nichts gefragt und nichts geändert)"
+  fi
+else
+  case "$ADVICE_TEXT" in Maschine*) echo "  $ADVICE_TEXT" ;; esac
+  echo "  Eingestellt: containerMemory = $SET_MEM, berechneter Startwert: ${SUGGEST:-keiner} GB (nichts geändert)"
+fi
+echo "  Nach echten Bauten zeigt factory-measure im Abschnitt „Speicher“, ob der Wert passt. Seinen Vorschlag bitte übernehmen."
 
 say "Job-Image bauen (dauert beim ersten Mal ein paar Minuten)"
 docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null

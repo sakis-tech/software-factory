@@ -38,6 +38,7 @@ Projektbezogene Angaben (Repo, lokaler Klon, Vorschau-Adresse) stehen nur in `fa
 - Das Handbuch (Factory: `workflows/`, `stacks/`; Projekt: `CLAUDE.md`, `CODING_STANDARDS.md`, `docs/stack.md`) ändert sie ohne Freigabe, aber nur nach einem echten Vorfall im Lauf, und schärft dabei die vorhandene Anweisung, statt eine zweite danebenzustellen. Nichts zu tun ist in Ordnung.
 - Jede Änderung trägt eine Notiz in der Commit-Nachricht: Vorfall, Stelle im Protokoll, „Gegriffen heißt: …“. Jede Änderung im Factory-Repo bekommt außerdem eine Zeile in `CHANGELOG.md`.
 - Nie angefasst werden: Die Factory gibt nie selbst frei, der Issue-Text bleibt unverändert, die Abnahme bleibt unabhängig, bei Unklarheit wird gefragt. Die Maschine (`runner/`, `image/`, `scripts/`, `extras/`, Konfiguration) ändert die Automatik nie; alles außerhalb des Handbuchs geht als Vorschlag an den Menschen.
+- Speicher: Sie liest den Abschnitt „Speicher“ von `factory-measure`. Bei einem Vorschlag fragt sie den Menschen und setzt `containerMemory` erst nach seinem Ja, nach einer Sicherung der Einstellung. Bei „Maschine zu klein“ nennt sie die zwei Hebel und ändert nichts.
 - Ausgerollt wird nur, wenn kein Lauf aktiv ist.
 
 Abschalten: `FACTORY_LEAD_RETRO_CMD=` (leer).

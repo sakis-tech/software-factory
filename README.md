@@ -37,6 +37,8 @@ cd /opt/software-factory
 
 Danach Claude- und GitHub-Login, Factory starten, Projekt anbinden. Schritt für Schritt: [docs/einrichtung.md](docs/einrichtung.md).
 
+**Speicher:** `setup.sh` schlägt aus dem RAM der Maschine vor, wie viel Speicher die Agent-Container bekommen, und sagt, wenn die Maschine zu klein ist. Nach echten Bauten prüft `factory-measure`, ob der Wert passt ([Rechenweg](docs/einstellungen.md#speicher-vorschlag-für-containermemory)). Empfehlung für jedes Projekt: Browser-Tests gegen die gebaute App laufen lassen statt gegen den Dev-Server, das braucht deutlich weniger Speicher.
+
 ## Doku
 
 | Thema | Datei |

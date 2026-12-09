@@ -15,7 +15,7 @@ Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nöti
 | `workflow` | `pocock` | Handbuch unter `workflows/<name>/` |
 | `pollSeconds` | `60` | Abstand der Durchgänge des Runners |
 | `jobTimeoutMinutes` | `90` | Danach wird ein Lauf hart beendet und steht auf „Fehlgeschlagen“. Große Features brauchen im Bau mehrere Stunden; mit `containerCpus` dauern Läufe länger. Die Limit-Pause zählt nicht mit. |
-| `containerMemory` | siehe Vorlage | Speicher je Agent-Container (`docker --memory`). Ein laufender Container lässt sich ohne Neustart anheben: `docker update --memory <wert> --memory-swap <wert> <container>`. |
+| `containerMemory` | siehe Vorlage | Speicher je Agent-Container (`docker --memory`). Ein laufender Container lässt sich ohne Neustart anheben: `docker update --memory <wert> --memory-swap <wert> <container>`. Den Wert schlägt die Factory vor, siehe [Speicher-Vorschlag](#speicher-vorschlag-für-containermemory). |
 | `containerCpus` | keine Grenze | Höchstens so viele CPU-Kerne je Agent-Container (`docker --cpus`, auch Kommazahlen). Ohne Grenze belegen parallele Tests alle Kerne; mit Grenze bleiben Kerne frei für Vorschau und Bedienung, Läufe dauern länger. |
 | `maxReworks` | `2` | Wie oft die Abnahme zurück in den Bau geben darf. Danach landet der PR mit „Abnahme nicht bestanden“ beim Menschen. |
 | `allowedUsers` | `[]` | Weitere GitHub-Nutzer, deren Antworten und Änderungswünsche die Factory annimmt. Dein eigener Login zählt immer. |
@@ -36,6 +36,19 @@ Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nöti
 | `preview.memory` | `1500m` | Speicher je Vorschau-Container |
 
 Neue Repos bindest du mit `scripts/add-repo.sh besitzer/repo` an; einen Neustart braucht es nicht.
+
+### Speicher-Vorschlag für `containerMemory`
+
+Alles zusammen (Agent-Container, Vorschau, System) muss in den RAM der Maschine passen. Deshalb gilt ein Höchstwert:
+
+- **Deckel** = RAM − 3 GB (System, Docker, Runner, Chats der Projektleitung) − Speicher je Vorschau × `preview.max`, abgerundet auf ganze GB. RAM ist `MemTotal` aus `/proc/meminfo`, in einem Container (z. B. LXC) also dessen Grenze. Ohne `preview.memory` zählt der Standard 1,5 GB, ohne `preview.max` eine Vorschau, ohne `preview` gar nichts.
+
+Vorgeschlagen wird in zwei Momenten, eingestellt nur nach deinem Ja:
+
+- **Bei der Installation** schlägt `setup.sh` den Deckel als Startwert vor. Liegt er unter 8 GB, meldet es „Maschine zu klein“ mit der Fehlmenge und den zwei Hebeln (mehr RAM oder weniger Vorschau-Speicher) und schlägt trotzdem nur den Deckel vor. Gefragt wird nur, wenn die Einstellung in diesem Lauf neu entsteht und ein Terminal da ist (Enter oder „j“ übernimmt, „n“ lässt den Wert der Vorlage). Sonst kommt nur eine Hinweiszeile, nichts wird geändert.
+- **Nach echten Bauten** zeigt `factory-measure` am Ende den Abschnitt „Speicher“ (in `--json` das Feld `memory`). Bedarf = höchste Speicherspitze (`anonPeakMB`) aller Läufe der zwei zuletzt fertigen Features (archivierte Features, nach ihrem letzten Lauf; Läufe ohne Messung zählen nicht) + 25 %, aufgerundet auf ganze GB. Liegt der Bedarf über dem Deckel: „Maschine zu klein für dieses Projekt“ mit Fehlmenge und Hebeln. Weicht er mindestens 1 GB vom eingestellten Wert ab, nach oben oder unten: Vorschlag. Sonst: „Speicher-Grenze passt“. Mit weniger als zwei gemessenen Features: „noch zu wenig Messdaten“. `--issue` und `--seit` ändern den Abschnitt nicht.
+
+Die Retro nach dem Merge legt einen Vorschlag dem Menschen als Frage vor und setzt ihn erst nach dem Ja (vorher Sicherung der Einstellung). Rechenteil: [`scripts/memory-advice.ts`](../scripts/memory-advice.ts).
 
 ## Projekt: `.factory/setup.json`
 
