@@ -15,7 +15,7 @@ RUN apt-get update -qq \
 # Playwright als globales Paket (Browser sind im Basis-Image schon vorhanden)
 RUN npm install -g playwright@1.65.0 && npm cache clean --force
 ENV NODE_PATH=/usr/lib/node_modules
-# Warteschlange für Browser-Tests: greift bei jedem `playwright test`, alle anderen Node-Programme merken nichts davon
+# Schloss für Tests: greift bei jedem `vitest` und `playwright test`, alle anderen Node-Programme merken nichts davon
 ENV NODE_OPTIONS=--require=/factory/e2e-queue.cjs
 
 # Factory-Werkzeuge, Playbook und Workflow

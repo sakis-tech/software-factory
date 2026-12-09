@@ -384,72 +384,186 @@ test("Netzausfall und GitHub weg: Wiederholen von finish() zählt die kurze Paus
   assert.equal(JSON.parse(readFileSync(join(config.dataDir, "metrics.jsonl"), "utf8").trim()).status, "paused");
 });
 
-// ---------- Warteschlange für Browser-Tests ----------
+// ---------- Ein Schloss für Tests (Vitest und Browser-Tests) ----------
 
-test("e2eEnv: Standard ist 1 Testlauf mit 2 Browsern, die Config kann beides ändern", () => {
-  const mem = (free: number, wait: number) => ["-e", `FACTORY_E2E_MIN_FREE_MB=${free}`, "-e", `FACTORY_E2E_MEM_WAIT_MINUTES=${wait}`];
-  assert.deepEqual(e2eEnv(cfg()), ["-e", "FACTORY_E2E_MAX_RUNS=1", "-e", "FACTORY_E2E_WORKERS=2", "-e", "FACTORY_E2E_MAX_MINUTES=30", ...mem(3500, 15)]);
-  assert.deepEqual(e2eEnv(cfg({ e2e: { maxRuns: 2, workers: 3, maxMinutes: 10, minFreeMB: 2000, memWaitMinutes: 5 } })), ["-e", "FACTORY_E2E_MAX_RUNS=2", "-e", "FACTORY_E2E_WORKERS=3", "-e", "FACTORY_E2E_MAX_MINUTES=10", ...mem(2000, 5)]);
+test("e2eEnv: Standard sind 2 Plätze, 15 Minuten und 2 Browser, die Config kann alles ändern", () => {
+  const env = (slots: number, minutes: number, workers: number) =>
+    ["-e", `FACTORY_TEST_SLOTS=${slots}`, "-e", `FACTORY_TEST_MAX_MINUTES=${minutes}`, "-e", `FACTORY_E2E_WORKERS=${workers}`];
+  assert.deepEqual(e2eEnv(cfg()), env(2, 15, 2));
+  assert.deepEqual(e2eEnv(cfg({ tests: { slots: 1, maxMinutes: 40 }, e2e: { workers: 3 } })), env(1, 40, 3));
 });
 
-test("e2eEnv: Vitest-Worker nur, wenn die Config sie festlegt", () => {
-  assert.ok(!e2eEnv(cfg()).some((a) => a.startsWith("FACTORY_VITEST_WORKERS")));
-  assert.deepEqual(e2eEnv(cfg({ vitestWorkers: 4 })).slice(-2), ["-e", "FACTORY_VITEST_WORKERS=4"]);
+test("e2eEnv: alte, entfernte Einstellungen werden ohne Fehler übergangen", () => {
+  const old = { vitestWorkers: 4, e2e: { maxRuns: 2, workers: 3, maxMinutes: 10, minFreeMB: 2000, memWaitMinutes: 5 } } as any;
+  assert.deepEqual(e2eEnv(cfg(old)), e2eEnv(cfg({ e2e: { workers: 3 } })));
 });
 
-// Nachgebautes Playwright: schreibt seine Argumente in eine Datei und bleibt kurz am Leben
-const fakePlaywright = () => {
+// Nachgebautes Playwright und Vitest: schreiben Start, Argumente und Ende in eine Datei und bleiben kurz am Leben.
+// NEST startet dabei einen weiteren Testlauf als Kindprozess.
+const fakeTests = () => {
   const d = tmp();
-  const dir = join(d, "node_modules", "@playwright", "test");
-  mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, "cli.js"), `require("node:fs").appendFileSync(process.env.OUT, JSON.stringify({ args: process.argv.slice(2), at: Date.now() }) + "\\n"); setTimeout(() => {}, Number(process.env.HOLD_MS || 0));`);
-  return { d, cli: join(dir, "cli.js"), out: join(d, "out.jsonl"), queue: join(import.meta.dirname, "..", "image", "e2e-queue.cjs") };
+  const body = (kind: string) => `
+const note = (what) => require("node:fs").appendFileSync(process.env.OUT, JSON.stringify({ kind: ${JSON.stringify(kind)}, what, name: process.env.NAME, args: process.argv.slice(2), at: Date.now() }) + "\\n");
+note("start");
+if (process.env.NEST) require("node:child_process").spawnSync(process.execPath, process.env.NEST.split(" "), { stdio: "inherit", env: { ...process.env, NEST: "", NAME: "innen", HOLD_MS: "0" } });
+if (process.env.STUBBORN) process.on("SIGTERM", () => {});
+if (process.env.CHILD) { const c = require("node:child_process").spawn("sleep", ["60"], { stdio: "ignore" }); note("kind:" + c.pid); }
+setTimeout(() => { note("ende"); process.exit(0); }, Number(process.env.HOLD_MS || 0));`;
+  const write = (file: string, text: string) => { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, text); return file; };
+  const cli = write(join(d, "node_modules", "@playwright", "test", "cli.js"), body("browser"));
+  const vitest = write(join(d, "node_modules", "vitest", "vitest.mjs"), `import { createRequire } from "node:module"; const require = createRequire(import.meta.url);${body("vitest")}`);
+  const out = join(d, "out.jsonl"), locks = join(d, "locks");
+  const env = (extra: Record<string, string> = {}) => ({ ...process.env, NODE_OPTIONS: `--require=${join(import.meta.dirname, "..", "image", "e2e-queue.cjs")}`,
+    FACTORY_TEST_LOCK_DIR: locks, OUT: out, FACTORY_TEST_SLOT: "", FACTORY_TEST_SLOTS: "2", FACTORY_TEST_MAX_MINUTES: "15", FACTORY_E2E_WORKERS: "2", ...extra });
+  const lines = (): any[] => existsSync(out) ? readFileSync(out, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+  const start = (kind: "vitest" | "browser", name: string, holdMs: number, extra: Record<string, string> = {}) => {
+    const p = spawn(process.execPath, kind === "vitest" ? [vitest, "run"] : [cli, "test"], { env: env({ NAME: name, HOLD_MS: String(holdMs), ...extra }) });
+    let err = ""; p.stderr.on("data", (c) => { err += c; });
+    return { p, err: () => err, done: new Promise<{ code: number | null; signal: string | null }>((r) => p.on("close", (code, signal) => r({ code, signal }))) };
+  };
+  const run = (args: string[], extra: Record<string, string> = {}) => spawnSync(process.execPath, args, { env: env(extra), encoding: "utf8", timeout: 20_000 });
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(ok(), "Zeit abgelaufen"); };
+  const started = (name: string) => lines().find((l) => l.name === name && l.what === "start")?.at as number | undefined;
+  const ended = (name: string) => lines().find((l) => l.name === name && l.what === "ende")?.at as number | undefined;
+  return { cli, vitest, locks, lines, start, run, until, started, ended };
 };
-const fakeEnv = (f: ReturnType<typeof fakePlaywright>, extra: Record<string, string> = {}) =>
-  ({ ...process.env, NODE_OPTIONS: `--require=${f.queue}`, FACTORY_E2E_LOCK_DIR: join(f.d, "locks"), OUT: f.out, FACTORY_E2E_SLOT: "", ...extra });
-const outLines = (f: ReturnType<typeof fakePlaywright>) => readFileSync(f.out, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const waits = (job: { err: () => string }) => /Warte auf freien Platz für Tests/.test(job.err());
 
-test("e2e-queue: begrenzt die Browser pro Lauf, lässt kleinere Angaben und andere Befehle in Ruhe", () => {
-  const f = fakePlaywright();
-  const run = (args: string[]) => spawnSync(process.execPath, [f.cli, ...args], { env: fakeEnv(f), encoding: "utf8" });
-  assert.match(run(["test", "--trace", "off"]).stderr, /Platz 1 von 1, 2 Browser/);
-  run(["test", "--workers=8", "a.spec.ts"]);
-  run(["test", "-j", "1"]);
-  assert.equal(run(["show-report"]).stderr, "");
-  assert.equal(run(["test", "--list"]).stderr, "");
-  assert.deepEqual(outLines(f).map((l) => l.args), [
-    ["test", "--trace", "off", "--workers=2"], ["test", "a.spec.ts", "--workers=2"], ["test", "--workers=1"], ["show-report"], ["test", "--list"],
-  ]);
+test("Schloss: begrenzt die Browser pro Lauf, lässt kleinere Angaben und andere Befehle in Ruhe", () => {
+  const f = fakeTests();
+  assert.match(f.run([f.cli, "test", "--trace", "off"]).stderr, /2 Browser/);
+  f.run([f.cli, "test", "--workers=8", "a.spec.ts"]);
+  f.run([f.cli, "test", "-j", "1"]);
+  assert.deepEqual(f.lines().filter((l) => l.what === "start").map((l) => l.args),
+    [["test", "--trace", "off", "--workers=2"], ["test", "a.spec.ts", "--workers=2"], ["test", "--workers=1"]]);
 });
 
-test("e2e-queue: zweiter Testlauf wartet, bis der erste fertig ist; nach hartem Abbruch ist der Platz sofort frei", async () => {
-  const f = fakePlaywright();
-  const start = (holdMs: number, extra: Record<string, string> = {}) => {
-    const p = spawn(process.execPath, [f.cli, "test"], { env: fakeEnv(f, { HOLD_MS: String(holdMs), ...extra }) });
-    let err = ""; p.stderr.on("data", (c) => { err += c; });
-    return { p, err: () => err, done: new Promise<void>((r) => p.on("exit", () => r())) };
-  };
-  const first = start(3000);
-  await new Promise((r) => setTimeout(r, 800));
-  const second = start(0);
-  await Promise.all([first.done, second.done]);
-  assert.match(second.err(), /Warte auf freien Platz für Browser-Tests/);
-  const [a, b] = outLines(f);
-  assert.ok(b.at - a.at >= 2500, `zweiter Lauf startete nach ${b.at - a.at} ms, also nicht erst nach dem ersten`);
+test("Schloss: zwei Vitest-Läufe gleichzeitig, der dritte wartet auf den ersten freien Platz", async () => {
+  const f = fakeTests();
+  const a = f.start("vitest", "a", 2500), b = f.start("vitest", "b", 4500);
+  await f.until(() => !!f.started("a") && !!f.started("b"));
+  const c = f.start("vitest", "c", 0);
+  await Promise.all([a.done, b.done, c.done]);
+  assert.ok(!waits(a) && !waits(b));
+  assert.match(c.err(), /Das ist kein Fehler/);
+  assert.match(c.err(), /Platz frei nach \d+ s/);
+  assert.ok(f.started("c")! >= f.ended("a")!, "c wartet auf a");
+  assert.ok(f.started("c")! < f.ended("b")!, "c wartet nicht auf b");
+});
 
-  const stuck = start(60_000);
-  await new Promise((r) => setTimeout(r, 800));
+test("Schloss: ein Browser-Test läuft allein, er wartet auf Vitest und Vitest auf ihn, in der Reihenfolge der Ankunft", async () => {
+  const f = fakeTests();
+  const v1 = f.start("vitest", "v1", 2500);
+  await f.until(() => !!f.started("v1"));
+  const br = f.start("browser", "br", 1000);
+  await f.until(() => waits(br));
+  const v2 = f.start("vitest", "v2", 0); // ein Platz wäre frei, der Browser-Test war aber zuerst da
+  await Promise.all([v1.done, br.done, v2.done]);
+  assert.ok(f.started("br")! >= f.ended("v1")!);
+  assert.ok(f.started("v2")! >= f.ended("br")!);
+});
+
+test("Schloss: mehrere Wartende kommen in der Reihenfolge ihrer Ankunft dran", async () => {
+  const f = fakeTests();
+  const first = f.start("browser", "0", 3000);
+  await f.until(() => !!f.started("0"));
+  const jobs = [first];
+  for (const name of ["1", "2", "3"]) {
+    const j = f.start("browser", name, 0);
+    jobs.push(j);
+    await f.until(() => waits(j));
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  await Promise.all(jobs.map((j) => j.done));
+  assert.deepEqual(f.lines().filter((l) => l.what === "start").map((l) => l.name), ["0", "1", "2", "3"]);
+});
+
+test("Schloss: zwei Browser-Tests laufen nacheinander, auch bei gleichzeitigem Start", async () => {
+  const f = fakeTests();
+  const a = f.start("browser", "a", 1000), b = f.start("browser", "b", 1000);
+  await Promise.all([a.done, b.done]);
+  assert.deepEqual(f.lines().map((l) => l.what), ["start", "ende", "start", "ende"]);
+});
+
+test("Schloss: mit einem Platz läuft immer nur ein Testlauf", async () => {
+  const f = fakeTests();
+  const jobs = ["a", "b", "c"].map((n) => f.start(n === "b" ? "browser" : "vitest", n, 500, { FACTORY_TEST_SLOTS: "1" }));
+  await Promise.all(jobs.map((j) => j.done));
+  assert.deepEqual(f.lines().map((l) => l.what), ["start", "ende", "start", "ende", "start", "ende"]);
+});
+
+test("Schloss: nach hartem Abbruch ist der Platz sofort frei, beim Laufen und beim Warten", async () => {
+  const f = fakeTests();
+  const stuck = f.start("browser", "a", 60_000);
+  await f.until(() => !!f.started("a"));
+  const waiting = f.start("browser", "b", 60_000);
+  await f.until(() => waits(waiting));
+  const second = f.start("vitest", "c", 0);
+  await f.until(() => waits(second));
+  waiting.p.kill("SIGKILL"); await waiting.done;
   stuck.p.kill("SIGKILL"); await stuck.done;
   const t = Date.now();
-  const after = start(0); await after.done;
-  assert.doesNotMatch(after.err(), /Warte auf/);
-  assert.ok(Date.now() - t < 2000);
+  await second.done;
+  assert.ok(f.started("c")! - t < 4000);
+});
 
-  // Ein hängender Lauf gibt den Platz nach der Zeitgrenze von selbst ab
-  const hung = start(60_000, { FACTORY_E2E_MAX_MINUTES: "0.02" });
-  const t2 = Date.now(); await hung.done;
-  assert.match(hung.err(), /Minuten beendet/);
-  assert.ok(Date.now() - t2 < 8000);
+test("Schloss: ein Testlauf, der selbst einen startet, sperrt sich nicht aus", () => {
+  const f = fakeTests();
+  for (const [outer, inner] of [[f.vitest, `${f.cli} test --workers=9`], [f.cli, `${f.vitest} run`]]) {
+    const r = f.run([outer, outer === f.cli ? "test" : "run"], { NEST: inner, NAME: "außen", FACTORY_TEST_SLOTS: "1" });
+    assert.equal(r.status, 0, r.stderr);
+    assert.doesNotMatch(r.stderr, /Warte auf/);
+  }
+  const browser = f.lines().find((l) => l.name === "innen" && l.kind === "browser" && l.what === "start");
+  assert.deepEqual(browser.args, ["test", "--workers=2"], "auch innen ist die Zahl der Browser begrenzt");
+});
+
+test("Schloss: die Zeitgrenze beendet Vitest und Browser-Tests samt Kindprozessen, die Wartezeit zählt nicht", async () => {
+  for (const kind of ["vitest", "browser"] as const) {
+    const f = fakeTests();
+    const limit = { FACTORY_TEST_MAX_MINUTES: "0.03" }; // 1,8 Sekunden
+    const hung = f.start(kind, "a", 60_000, { ...limit, CHILD: "1" });
+    await f.until(() => !!f.started("a"));
+    const waiting = f.start("browser", "b", 1000, limit); // wartet länger als die Zeitgrenze, läuft selbst kürzer
+    const r = await hung.done;
+    assert.match(hung.err(), /nach 0\.03 Minuten beendet/);
+    assert.ok(r.code !== 0 || r.signal, "gilt als gescheitert");
+    const child = Number(f.lines().find((l) => String(l.what).startsWith("kind:"))!.what.slice(5));
+    assert.equal((await waiting.done).code, 0, waiting.err());
+    await new Promise((x) => setTimeout(x, 500));
+    const alive = existsSync(`/proc/${child}/stat`) && !/\) Z /.test(readFileSync(`/proc/${child}/stat`, "utf8"));
+    assert.ok(!alive, "Kindprozess beendet");
+  }
+});
+
+test("Schloss: wer auf das Beenden nicht reagiert, wird hart beendet", async () => {
+  const f = fakeTests();
+  const hung = f.start("vitest", "a", 60_000, { FACTORY_TEST_MAX_MINUTES: "0.02", STUBBORN: "1" });
+  const t = Date.now();
+  await hung.done;
+  assert.ok(Date.now() - t < 15_000);
+});
+
+test("Schloss: Hilfe, Version, Auflisten und andere Befehle warten nie", async () => {
+  const f = fakeTests();
+  const busy = f.start("browser", "a", 8000);
+  await f.until(() => !!f.started("a"));
+  for (const args of [[f.cli, "test", "--list"], [f.cli, "test", "--help"], [f.cli, "show-report"], [f.cli, "--version"],
+    [f.vitest, "--help"], [f.vitest, "--version"], [f.vitest, "-v"], [f.vitest, "list"], [f.vitest, "run", "--help"]]) {
+    const r = f.run(args);
+    assert.equal(r.status, 0);
+    assert.equal(r.stderr, "", args.slice(1).join(" "));
+  }
+  busy.p.kill("SIGKILL"); await busy.done;
+});
+
+test("Schloss: ein Fehler im Schloss verhindert keinen Testlauf", () => {
+  const f = fakeTests();
+  writeFileSync(f.locks, "kein Ordner");
+  const r = f.run([f.vitest, "run"]);
+  assert.equal(r.status, 0);
+  assert.match(r.stderr, /Schloss für Tests übersprungen/);
+  assert.equal(f.lines().filter((l) => l.what === "start").length, 1);
 });
 
 // ---------- Fertig-Meldung: Schritt schließen, obwohl Claude Code wegen Hintergrund-Arbeit nicht endet ----------

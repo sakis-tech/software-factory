@@ -25,9 +25,10 @@ export type Config = {
   containerMemory: string;
   /** Höchstens so viele CPU-Kerne pro Agent-Container (docker --cpus, z. B. 4 oder 2.5). Standard: keine Grenze */
   containerCpus?: number;
-  /** Browser-Tests (Playwright) im Job-Container: wie viele Testläufe gleichzeitig, wie viele Browser pro Lauf und nach wie vielen Minuten ein Lauf beendet wird. Weitere Läufe warten. */
-  e2e?: { maxRuns?: number; workers?: number; maxMinutes?: number; minFreeMB?: number; memWaitMinutes?: number };
-  vitestWorkers?: number;
+  /** Testläufe im Job-Container: wie viele Plätze das Schloss hat (Vitest braucht einen, ein Browser-Test alle) und nach wie vielen Minuten ein Testlauf beendet wird */
+  tests?: { slots?: number; maxMinutes?: number };
+  /** Browser-Tests (Playwright): wie viele Browser pro Lauf */
+  e2e?: { workers?: number };
   /** Wie oft die Abnahme zurück in die Entwicklung geben darf. Danach entscheidet der Mensch. */
   maxReworks: number;
   /** GitHub-Nutzer, deren Kommentare die Factory als Antwort oder Änderungswunsch annimmt (zusätzlich zum eigenen Login) */
@@ -486,12 +487,10 @@ async function checkSkillsUpdate(cfg: Config) {
 const containerName = (repo: string, n: number) => `sf-${repo.replace(/[^a-zA-Z0-9]+/g, "-").toLowerCase()}-${n}`;
 const jobDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "jobs", `${repo.replace("/", "__")}__${n}`);
 const scenarioDir = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "scenarios", `${repo.replace("/", "__")}__${n}`);
-/** Grenzen für Browser-Tests, gelesen von /factory/e2e-queue.cjs im Container */
+/** Grenzen für Testläufe, gelesen von /factory/e2e-queue.cjs im Container */
 export const e2eEnv = (cfg: Config) => [
-  "-e", `FACTORY_E2E_MAX_RUNS=${cfg.e2e?.maxRuns ?? 1}`, "-e", `FACTORY_E2E_WORKERS=${cfg.e2e?.workers ?? 2}`, "-e", `FACTORY_E2E_MAX_MINUTES=${cfg.e2e?.maxMinutes ?? 30}`,
-  "-e", `FACTORY_E2E_MIN_FREE_MB=${cfg.e2e?.minFreeMB ?? 3500}`, "-e", `FACTORY_E2E_MEM_WAIT_MINUTES=${cfg.e2e?.memWaitMinutes ?? 15}`,
-  // Fester Wert für die Vitest-Worker; ohne Angabe richtet sich das Projekt selbst nach Speicher und Nachbarläufen.
-  ...(cfg.vitestWorkers && cfg.vitestWorkers > 0 ? ["-e", `FACTORY_VITEST_WORKERS=${cfg.vitestWorkers}`] : []),
+  "-e", `FACTORY_TEST_SLOTS=${cfg.tests?.slots ?? 2}`, "-e", `FACTORY_TEST_MAX_MINUTES=${cfg.tests?.maxMinutes ?? 15}`,
+  "-e", `FACTORY_E2E_WORKERS=${cfg.e2e?.workers ?? 2}`,
 ];
 export const agentLimits = (cfg: Config) => [
   "--memory", cfg.containerMemory, "--memory-swap", cfg.containerMemory, "--pids-limit", "4096", "--shm-size", "1g",

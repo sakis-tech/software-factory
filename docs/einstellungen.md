@@ -22,12 +22,9 @@ Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nöti
 | `image` | `software-factory-job:latest` | Job-Image |
 | `dataDir` | `/var/lib/software-factory` | Arbeitsordner, Protokolle, Zustand, Metriken |
 | `project` | – | Kanban-Board (`owner`, `number`). Legt `scripts/add-repo.sh` an. |
-| `vitestWorkers` | keine Angabe | Setzt `FACTORY_VITEST_WORKERS` im Container. Ein Projekt kann den Wert in seiner `vitest.config` nutzen; ohne Angabe richtet es sich selbst nach Speicher und Nachbarläufen. |
-| `e2e.maxRuns` | `1` | Browser-Testläufe gleichzeitig (siehe [Funktionsweise](funktionsweise.md#browser-tests-begrenzen)) |
-| `e2e.workers` | `2` | Browser je Testlauf. Eine kleinere Angabe im Aufruf bleibt, eine größere wird gekürzt. |
-| `e2e.maxMinutes` | `30` | Danach wird ein Testlauf beendet, damit ein hängender Lauf den Platz nicht blockiert |
-| `e2e.minFreeMB` | `3500` | Ein Testlauf startet erst, wenn so viel Speicher im Container frei ist |
-| `e2e.memWaitMinutes` | `15` | Höchstens so lange wartet ein Lauf auf freien Speicher, dann startet er mit Hinweis |
+| `tests.slots` | `2` | Plätze für Testläufe im Container: Ein Vitest-Lauf braucht einen, ein Browser-Test alle (siehe [Funktionsweise](funktionsweise.md#ein-schloss-für-tests)). `1` = immer nur ein Testlauf zur Zeit, der erste Hebel bei Speicher-Abbrüchen. |
+| `tests.maxMinutes` | `15` | Danach wird ein Testlauf beendet, damit ein hängender nur sich selbst kostet. Wartezeit zählt nicht mit. |
+| `e2e.workers` | `2` | Browser je Browser-Test. Eine kleinere Angabe im Aufruf bleibt, eine größere wird gekürzt. |
 | `preview.host` | Server-IP | Adresse der Vorschau ohne Domain (`http://<host>:4001`) |
 | `preview.domain` | leer | Subdomain für HTTPS-Vorschauen (Zertifikat über Caddy und Let's Encrypt) |
 | `preview.publicUrl` | leer | Eigene Adresse der ersten Vorschau, wenn ein Proxy davor sitzt (z. B. `tailscale serve` von 443 auf Port 4001). Steht im PR-Kommentar und kommt als `PREVIEW_PUBLIC_URL` in den Container, damit Links der App (etwa in Mails) dorthin zeigen. |

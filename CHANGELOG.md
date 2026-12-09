@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-09: Tests warten nicht mehr auf freien Speicher, sondern teilen sich ein Schloss mit zwei Plätzen (Vitest braucht einen, ein Browser-Test alle), und jeder Testlauf endet spätestens nach 15 Minuten.
 - 2026-12-09: Die Factory schlägt den Speicher der Agent-Container vor, bei der Installation aus dem RAM der Maschine und nach echten Bauten aus den gemessenen Speicherspitzen, und sagt, wenn die Maschine zu klein ist; eingestellt wird nur nach Bestätigung.
 - 2026-12-09: Teil-Agenten prüfen auch die Browser-Tests der Seiten, die ihre Änderung nur indirekt anzeigen (eingesammelte Beiträge, gemeinsame Bauteile, Texte).
 - 2026-12-09: Beim Nachbessern gilt ein Befund der Abnahme erst als behoben, wenn ein Test das erwartete Verhalten in der Zusammensetzung nachstellt, in der die App live läuft.

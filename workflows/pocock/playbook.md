@@ -8,7 +8,7 @@ Deine Umgebung:
 - Repo unter `/work/repo`, du bist auf dem Branch aus der ersten Nachricht (`factory/<nummer>`).
 - `gh` ist eingeloggt. `REPO`, `ISSUE` und `PHASE` sind als Umgebungsvariablen gesetzt.
 - Werkzeuge: `factory-report`, `factory-verify`, `factory-screenshot`, `factory-mem`, `factory-cleanup`.
-- Browser-Tests (`playwright test`): Im Container läuft immer nur ein Testlauf gleichzeitig. Weitere warten automatisch und melden „Warte auf freien Platz für Browser-Tests …“. Das ist kein Fehler: nicht abbrechen, keinen zweiten Lauf starten.
+- Tests: Im Container laufen nur wenige Testläufe gleichzeitig, ein Browser-Test (`playwright test`) immer allein. Weitere warten automatisch und melden „Warte auf freien Platz für Tests …“. Das ist kein Fehler: nicht abbrechen, keinen zweiten Lauf starten. Ein Testlauf wird nach 15 Minuten beendet; die Wartezeit zählt nicht mit.
 - Der Entwicklungs-Workflow ist **Matt Pococks Workflow** (`/factory/workflows/pocock/workflow.md`). Seine Skills kommen aus dem Plugin `mattpocock-skills` und heißen `/mattpocock-skills:<name>`. Die Konfiguration für das Repo steht in `docs/agents/*.md` (Issue-Tracker GitHub).
 
 ## Feste Regeln (immer)
@@ -34,7 +34,7 @@ Deine Umgebung:
    - Freien Speicher misst du mit `factory-mem`. `free` zeigt im Container den ganzen Host und täuscht.
 8. **Technisch festgefahren heißt `failed`:** drei Fix-Runden am selben Fehler, kaputte Toolchain, Sackgasse → `factory-report failed "<Grund>"` und beenden.
 9. **Hintergrund-Arbeit sauber beenden.** `claude -p` endet erst, wenn im Hintergrund nichts mehr läuft.
-   - Warteschleifen brauchen eine Zeitgrenze, die zum Anlass passt (meist wenige Minuten, für Browser-Tests in der Warteschlange bis zu 30 Minuten). Ein `pgrep -f`-Muster schreibst du als `"[m]uster"`, sonst findet es die eigene Schleife.
+   - Warteschleifen brauchen eine Zeitgrenze, die zum Anlass passt (meist wenige Minuten, für Tests in der Warteschlange bis zu 30 Minuten). Ein `pgrep -f`-Muster schreibst du als `"[m]uster"`, sonst findet es die eigene Schleife.
    - Vor jedem Endstand (`approved`, `question`, `rejected`, `built`, `accepted`, `rework`, `unresolved`, `failed`) und vor `factory-report done` sind alle Teil-Agenten zurück und alle eigenen Hintergrund-Befehle beendet, weil die Factory den Lauf kurz nach der Meldung beendet und alles abbricht, was noch läuft.
    - Ein Endstand und `done` sind die letzte Handlung. Danach nichts mehr starten, nur noch die Schlussantwort schreiben.
 10. **Ein Zug endet nie mit „ich warte“.** Wer seine Antwort beendet, ist fertig; ob du danach wieder geweckt wirst, ist nicht sicher. Beende deinen Zug zum Warten nur, wenn wirklich noch ein Teil-Agent oder ein eigener Hintergrund-Befehl läuft. Ein Teil-Agent, der sein Ergebnis geliefert hat, ist beendet, auch wenn er schreibt, er warte noch: Prüfe dann selbst seinen Stand (Branch, Commits, `git status`, bei Zweifel die Tests) und mach weiter.

@@ -35,17 +35,21 @@ Eigener Docker-Container pro Lauf
 
 Prüfung, Bau und Abnahme sind getrennte Läufe in eigenen Containern: Neue Issues werden sofort geprüft, gebaut wird, sobald ein Platz frei ist. Ein Bau zählt nur, wenn `factory-verify` auf genau dem gepushten Commit grün ist und die Spec unverändert bleibt. Besteht die Abnahme nach `maxReworks` Runden nicht, landet der PR mit „Abnahme nicht bestanden“ beim Menschen, nie als bestanden.
 
-## Browser-Tests begrenzen
+## Ein Schloss für Tests
 
-Teil-Agenten starten ihre Browser-Tests gern gleichzeitig. Jeder Lauf bringt einen eigenen Dev-Server und mehrere Browser mit, zusammen reicht der Speicher des Containers dann nicht. Deshalb läuft im Job-Container immer nur eine feste Zahl an Testläufen gleichzeitig (`e2e.maxRuns`). Jeder weitere wartet und meldet „Warte auf freien Platz für Browser-Tests …“.
+Teil-Agenten starten ihre Tests gern gleichzeitig, zusammen reicht der Speicher des Containers dann nicht. Deshalb gibt es im Job-Container ein Schloss mit einer festen Zahl an Plätzen (`tests.slots`, Standard 2):
 
-- Ein Testlauf mit Platz startet erst, wenn `e2e.minFreeMB` im Container frei sind, höchstens `e2e.memWaitMinutes` lang. Gemessen wird an der cgroup (nicht belegbarer Speicher = `anon` + `shmem`), nicht mit `free`, das im Container den ganzen Host zeigt.
-- Auch eine Vitest-Suite (Hauptprozess `vitest`) wartet vor dem Start, bis `FACTORY_VITEST_MIN_FREE_MB` (Standard 2500) frei sind, ohne Platz-Sperre. Läuft gerade ein Browser-Test, wartet Vitest zuerst, bis er fertig ist (höchstens `memWaitMinutes`): Beim Start des Browser-Tests ist noch viel Speicher frei, sein Dev-Server wächst erst danach auf mehrere GB.
-- App-Bau und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/mattpocock-skills:implement-spec` höchstens 2 Teil-Agenten gleichzeitig und prüfen nur, was ihr Ticket berührt. Der Merger prüft nach jedem Merge Lint, Typecheck und die betroffenen Tests (`vitest related`). Bau und volle Suite laufen einmal im Abschluss-Schritt über `factory-verify`. Teil-Agenten schreiben Dateien mit Write/Edit und bleiben in ihrem Worktree, sonst lehnt der Worktree-Schutz von Claude Code den Befehl ab.
+- Ein Vitest-Lauf braucht einen Platz, ein Browser-Test alle. So laufen höchstens zwei Vitest-Läufe nebeneinander und ein Browser-Test immer allein. Mit `tests.slots` = 1 läuft immer nur ein Testlauf zur Zeit.
+- Wer keinen Platz bekommt, meldet „Warte auf freien Platz für Tests …“ und startet von selbst, in der Reihenfolge der Ankunft.
+- Jeder Testlauf endet spätestens nach `tests.maxMinutes` (Standard 15), samt seinen Kindprozessen. Die Wartezeit zählt nicht mit.
+- Startet ein Testlauf selbst einen weiteren, braucht der keinen eigenen Platz. Hilfe, Version und Auflisten warten nie.
+- Freier Speicher wird nicht gemessen: Was gerade startet, wächst erst danach.
 
-So funktioniert es: Das Job-Image lädt `image/e2e-queue.cjs` über `NODE_OPTIONS` in jeden Node-Prozess. Die Datei tut nur etwas, wenn der Prozess `playwright test` (oder `vitest`) ist, egal ob über `npx`, `npm run` oder direkt gestartet. Der Platz hängt an einer Dateisperre (`flock`) des Testlaufs. Endet er, auch durch Absturz oder Abbruch, ist der Platz sofort frei. Am Ziel-Repo ändert sich nichts.
+App-Bau und volle Vitest-Suite brauchen ebenfalls viel Speicher. Deshalb arbeiten im Schritt `/mattpocock-skills:implement-spec` höchstens 2 Teil-Agenten gleichzeitig und prüfen nur, was ihr Ticket berührt. Der Merger prüft nach jedem Merge Lint, Typecheck und die betroffenen Tests (`vitest related`). Bau und volle Suite laufen einmal im Abschluss-Schritt über `factory-verify`. Teil-Agenten schreiben Dateien mit Write/Edit und bleiben in ihrem Worktree, sonst lehnt der Worktree-Schutz von Claude Code den Befehl ab.
 
-Grenzen: Die Begrenzung gilt für Playwright unter Node. Andere Test-Werkzeuge (z. B. pytest-playwright) und eigene Browser-Skripte der Abnahme erfasst sie nicht. Setzt ein Projekt `NODE_OPTIONS` in seinen Skripten selbst neu, greift sie für diesen Aufruf nicht.
+So funktioniert es: Das Job-Image lädt `image/e2e-queue.cjs` über `NODE_OPTIONS` in jeden Node-Prozess. Die Datei tut nur etwas, wenn der Prozess `playwright test` oder `vitest` ist, egal ob über `npx`, `npm run` oder direkt gestartet. Je Platz gibt es eine Dateisperre (`flock`), dazu eine als Warteschlange: Wer wartet, hält sie, bis er seine Plätze hat. Endet ein Testlauf, auch durch Absturz oder Abbruch, ist sein Platz sofort frei. Ein Fehler im Schloss verhindert nie einen Testlauf. Am Ziel-Repo ändert sich nichts.
+
+Grenzen: Das Schloss gilt für Playwright und Vitest unter Node. Andere Test-Werkzeuge (z. B. pytest-playwright) und eigene Browser-Skripte der Abnahme erfasst es nicht. Setzt ein Projekt `NODE_OPTIONS` in seinen Skripten selbst neu, greift es für diesen Aufruf nicht.
 
 Werkzeuge im Job-Image:
 
