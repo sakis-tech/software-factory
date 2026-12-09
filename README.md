@@ -45,7 +45,7 @@ Danach Claude- und GitHub-Login, Factory starten, Projekt anbinden. Schritt für
 |---|---|
 | Einrichtung vom leeren Server bis zum ersten PR | [docs/einrichtung.md](docs/einrichtung.md) |
 | Alle Einstellungen (`config.json`, `.factory/setup.json`, `factory-lead.env`) | [docs/einstellungen.md](docs/einstellungen.md) |
-| Funktionsweise: Browser-Tests, Pausen, Skills, Messen, Grenzen | [docs/funktionsweise.md](docs/funktionsweise.md) |
+| Funktionsweise: Tests, Hänger, Pausen, Skills, Messen, Grenzen | [docs/funktionsweise.md](docs/funktionsweise.md) |
 | Extras: Statusseite und Wächter | [docs/extras.md](docs/extras.md) |
 | Ablauf nach Matt Pocock | [docs/pocock-workflow.md](docs/pocock-workflow.md) |
 | Neuen Stand von Matt Pococks Skills übernehmen | [docs/skill-update.md](docs/skill-update.md) |

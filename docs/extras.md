@@ -14,7 +14,7 @@ systemctl daemon-reload && systemctl enable --now factory-status
 tailscale serve --bg --https=8443 http://127.0.0.1:4100   # Beispiel: nur im eigenen Tailnet erreichbar
 ```
 
-Ampel: Runner aus → rot. Lauf ohne neue Ausgabe ≥ 10 min → gelb, ≥ 20 min → rot, außer der Container rechnet noch (CPU ≥ 5 %). Kein Lauf, aber ein Issue in Rückfrage/Review/Fehler → „Wartet auf dich“. Ein Ticket gilt als fertig, wenn der Haupt-Agent es per „Merge ticket N“ übernommen hat oder ein Commit zum Ticket-Titel passt. Übernommene Tickets merkt sich die Seite in `/var/lib/factory-status/merged/`, damit sie auch nach einem neuen Lauf stimmen. Ohne Verbindung zum Server zeigt die Seite „Keine Verbindung“.
+Ampel: Runner aus → rot. Ob ein Lauf arbeitet, still ist oder hängt, entscheidet der Runner ([Hänger und Neustart](funktionsweise.md#hänger-und-neustart)); die Seite zeigt nur sein Urteil: still ohne Rechenlast → gelb, Hänger → rot, dazu „Hänger erkannt, neu gestartet“ mit Uhrzeit. Fehlt die Status-Datei des Runners oder ist sie veraltet → gelb, „Stand unbekannt“. Kein Lauf, aber ein Issue in Rückfrage/Review/Fehler → „Wartet auf dich“. Ein Ticket gilt als fertig, wenn der Haupt-Agent es per „Merge ticket N“ übernommen hat oder ein Commit zum Ticket-Titel passt. Übernommene Tickets merkt sich die Seite in `/var/lib/factory-status/merged/`, damit sie auch nach einem neuen Lauf stimmen. Ohne Verbindung zum Server zeigt die Seite „Keine Verbindung“.
 
 ## Factory-Wächter (`extras/factory-lead/`)
 

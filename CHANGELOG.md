@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-09: Die Factory erkennt hängende Läufe nach 20 Minuten ohne Ausgabe und Rechenlast, startet nach jedem Abbruch ohne Ergebnis höchstens einmal selbst neu, und die Statusseite zeigt ihr Urteil.
 - 2026-12-09: Tests warten nicht mehr auf freien Speicher, sondern teilen sich ein Schloss mit zwei Plätzen (Vitest braucht einen, ein Browser-Test alle), und jeder Testlauf endet spätestens nach 15 Minuten.
 - 2026-12-09: Die Factory schlägt den Speicher der Agent-Container vor, bei der Installation aus dem RAM der Maschine und nach echten Bauten aus den gemessenen Speicherspitzen, und sagt, wenn die Maschine zu klein ist; eingestellt wird nur nach Bestätigung.
 - 2026-12-09: Teil-Agenten prüfen auch die Browser-Tests der Seiten, die ihre Änderung nur indirekt anzeigen (eingesammelte Beiträge, gemeinsame Bauteile, Texte).

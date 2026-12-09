@@ -70,11 +70,28 @@ Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
 - Schritte ohne eigenen Endstand (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug nimmt die Meldung nur an, wenn nachweislich alles auf GitHub liegt: richtiger Branch ausgecheckt, keine Worktrees von Teil-Agenten mehr, keine uncommitteten Änderungen, kein Branch mit Commits, die im Integrations-Branch fehlen, nichts ungepusht. Sonst nennt es den Grund und was zu tun ist.
 - `image/step.sh` startet jeden Claude-Code-Aufruf. Läuft er 3 Minuten nach einer solchen Meldung noch, beendet das Skript ihn und wertet den Schritt als erfolgreich. Ohne Meldung fasst es nichts an: Ein Agent, der noch arbeitet, wird nie auf Verdacht gestoppt.
 
-Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung; dann greift `jobTimeoutMinutes`. Dagegen stehen zwei Regeln im Handbuch: Ein Zug endet nie mit „ich warte“ (Teil-Agenten lassen lange Tests im Vordergrund laufen und melden erst das Ergebnis), und Prozesse werden nie per Muster beendet, nur per PID aus `$!` oder mit `timeout`. Claude Code bekommt den Auftrag über die Standard-Eingabe (`/work/step-prompt.md`) statt als Argument, damit er nicht in der Prozessliste steht und ein Muster den Haupt-Agenten nicht treffen kann. Steht ein Lauf trotzdem, hilft von Hand `docker exec <container> kill -TERM <pid von claude -p>`: Der Lauf wird „fehlgeschlagen“, ein Kommentar startet den neuen Versuch, und die Sicherung unten übernimmt die Arbeit.
+Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung; dann greift die Hänger-Erkennung (unten). Dagegen stehen außerdem zwei Regeln im Handbuch: Ein Zug endet nie mit „ich warte“ (Teil-Agenten lassen lange Tests im Vordergrund laufen und melden erst das Ergebnis), und Prozesse werden nie per Muster beendet, nur per PID aus `$!` oder mit `timeout`. Claude Code bekommt den Auftrag über die Standard-Eingabe (`/work/step-prompt.md`) statt als Argument, damit er nicht in der Prozessliste steht und ein Muster den Haupt-Agenten nicht treffen kann.
+
+## Hänger und Neustart
+
+**Wann gilt ein Lauf als Hänger?** Wenn sein Protokoll `hangMinutes` (Standard 20) Minuten still ist und der Container in dieser Zeit im Schnitt weniger als 10 % eines Kerns rechnet. Ein stiller Lauf mit langen Tests rechnet und gilt deshalb nie als Hänger. Gezählt wird frühestens ab dem Start des Containers. Die Rechenlast liest der Runner bei jedem Durchgang aus der cgroup und hält sie nur im Arbeitsspeicher: Nach einem Neustart des Runners wird erst wieder `hangMinutes` lang gemessen. Fehlt die Messung, gilt ein Lauf nie als Hänger. Ein Hänger, der dauernd rechnet, endet erst an `jobTimeoutMinutes`.
+
+Vor dem Urteil prüft der Runner zwei andere Gründe: Hat Claude das Nutzungslimit gemeldet, gilt die Limit-Pause. Antwortet Claude oder GitHub nicht, gilt die Netzausfall-Pause.
+
+**Was passiert bei einem Abbruch ohne Ergebnis?** Für Hänger, Absturz (Exit-Code ungleich 0), verlorenen Lauf (Container weg, z. B. nach einem Server-Neustart) und Ende ohne gemeldetes Ergebnis gilt in jeder Phase dieselbe Regel: zusammen höchstens ein Neustart.
+
+- Beim ersten Mal startet dieselbe Phase mit demselben Auftrag von selbst neu. Die Arbeit wird gesichert (unten), der neue Agent erfährt, warum der vorige Lauf endete. Das Issue bleibt in seinem Status, ohne Kommentar; den Neustart zeigt die Statusseite.
+- Beim zweiten Mal steht das Issue auf „Fehlgeschlagen“.
+- Der Zähler (`restarts` in `<dataDir>/state/<issue>.json`) beginnt von vorn, wenn ein Lauf ein gültiges Ergebnis meldet oder ein Mensch ein fehlgeschlagenes Issue per Kommentar neu anstößt. Limit- und Netz-Pausen zählen nicht.
+- Zeitlimit, rote oder fehlende Pflicht-Checks, eine geänderte Spec und ein selbst gemeldetes `failed` führen sofort auf „Fehlgeschlagen“.
+
+In `metrics.jsonl` (und, außer bei verlorenen Läufen, in `runs/*.json`) steht ein Neustart als `status: "restarted"`, der Grund im Feld `cause` (`hang`, `crash`, `lost`, `no-result`; bei `failed` auch `timeout`). Der Lauf-Bericht eines Hängers nennt unter `hang` den Schritt, den letzten Befehl und die Minuten der Stille. Im Journal: `job:hang`, `job:lost`, `job:restart`.
+
+**Status-Datei.** Nach jedem Durchgang ersetzt der Runner `<dataDir>/state/runner-status.json`: Zeitpunkt, laufende Läufe mit Urteil (`arbeitet`, `still` ab 10 Minuten, `haenger`), Stille und Rechenlast, letzter Neustart mit Grund, aktive Pause. Die Statusseite zeigt sie nur an. Älter als fünf Durchgänge gilt sie als veraltet.
 
 ### Nichts geht verloren, wenn ein Bau-Lauf hart endet
 
-Beim Zeitlimit beendet die Factory den Container sofort, der Agent kann nichts mehr speichern. Der Arbeitsordner bleibt aber auf dem Server. Startet der nächste Bau-Lauf für dasselbe Issue, sichert `image/entrypoint.sh` zuerst, was der vorige hinterlassen hat, und setzt erst danach etwas zurück:
+Bei einem Hänger oder am Zeitlimit beendet die Factory den Container sofort, der Agent kann nichts mehr speichern. Der Arbeitsordner bleibt aber auf dem Server. Startet der nächste Bau-Lauf für dasselbe Issue, sichert `image/entrypoint.sh` zuerst, was der vorige hinterlassen hat, und setzt erst danach etwas zurück:
 
 - Ungespeicherte Arbeit im Repo und in jedem Worktree wird als Commit „factory: Sicherung …“ festgehalten (ohne `.claude/`).
 - Commits, die nur lokal lagen, werden auf den Branch `factory/<nummer>` hochgeladen. Geht das nicht, landen sie im Branch `factory-rettung/<nummer>-<zeit>`.
@@ -87,7 +104,7 @@ Der neue Agent findet die Liste unter „Gesicherte Arbeit aus dem vorigen, abge
 Läufe mit einem Claude-Abo stoßen an das 5-Stunden-Limit (selten an das Wochenlimit). Claude beendet sich dann mit Exit 1 und schreibt ins Protokoll (`claude.jsonl`) ein `rate_limit_event` mit `status: "rejected"` und der Rücksetzzeit `resetsAt`. Die Factory wertet das nicht als Fehler, sondern pausiert und macht danach von selbst weiter:
 
 - Endet ein Lauf ohne gültiges Ergebnis und ist das letzte `rate_limit_event` im Protokoll `rejected`, bekommt das Issue das Label `factory:paused`. Auf dem Board bleibt die Karte in „In Arbeit“. Einen Issue-Kommentar gibt es bewusst nicht; Pause und Limits zeigt die Statusseite.
-- Bleibt Claude am Limit stehen, statt sich zu beenden (Limit-Meldung und 10 Minuten Stille im Protokoll), beendet der Runner den Lauf und pausiert genauso.
+- Bleibt Claude am Limit stehen, statt sich zu beenden (Limit-Meldung, dazu Stille und keine Rechenlast wie bei einem [Hänger](#hänger-und-neustart)), beendet der Runner den Lauf und pausiert genauso.
 - Die Pause gilt für alles (`<dataDir>/state/limit-pause.json`): Kein neuer Lauf startet, auch keine Prüfung oder Abnahme, denn alle teilen dasselbe Limit.
 - 5 Minuten nach der Rücksetzzeit startet der Runner den Lauf in derselben Phase und mit demselben Auftrag neu (Phase und Modus stehen in `<dataDir>/state/<issue>.json`): Änderungswunsch, Rückgabe aus der Abnahme und Antwort auf eine Rückfrage bleiben erhalten, ein neuer Bau bzw. eine neue Prüfung läuft als „retry“, die Abnahme startet neu. Vorher sichert der Entrypoint wie bei jedem Neustart nicht gespeicherte Arbeit. Ohne bekannte Rücksetzzeit wird nach 30 Minuten neu versucht.
 - Die Pause zählt nicht in `jobTimeoutMinutes`: Jeder neue Lauf hat wieder die volle Zeit.

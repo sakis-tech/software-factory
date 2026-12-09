@@ -5,7 +5,7 @@
 
 import {
   appendFileSync, closeSync, constants, copyFileSync, existsSync, readdirSync, fchownSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
-  rmSync, statSync, writeFileSync, writeSync, chownSync,
+  renameSync, rmSync, statSync, writeFileSync, writeSync, chownSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +20,8 @@ export type Config = {
   workflow: string;
   pollSeconds: number;
   jobTimeoutMinutes: number;
+  /** Nach so vielen Minuten Stille im Protokoll ohne Rechenlast gilt ein Lauf als Hänger und startet einmal neu (Standard 20, 0 = aus) */
+  hangMinutes?: number;
   image: string;
   dataDir: string;
   containerMemory: string;
@@ -152,7 +154,14 @@ export function redact(text: string): string {
 
 // seenUntil: Zeitstempel des neuesten Kommentars im letzten Auftrag an Prüfung oder Bau. Spätere Kommentare des Menschen
 // hat noch kein Agent bekommen, der danach handelt. Bleibt erhalten, wenn der übrige Zustand zurückgesetzt wird.
-type IssueState = { lostRetries?: number; shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string; pausedRun?: string; seenUntil?: string };
+// restarts: automatische Neustarts seit dem letzten gültigen Ergebnis. running: Auftrag des gestarteten Laufs, bis er ausgewertet
+// ist (fehlt sein Container, ging er verloren). restart: vorgemerkter Neustart. stopped: warum der Runner einen Lauf beendet
+// hat, falls dessen Auswertung wiederholt werden muss.
+type IssueState = {
+  restarts?: number; running?: { phase: Phase; mode: string };
+  restart?: { phase: Phase; mode: string; cause: AbortCause; run: string }; stopped?: Stop & { run: string };
+  shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string; pausedRun?: string; seenUntil?: string;
+};
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
 function getState(cfg: Config, repo: string, n: number): IssueState {
   try { return JSON.parse(readFileSync(stateFile(cfg, repo, n), "utf8")); } catch { return {}; }
@@ -528,7 +537,10 @@ export function parseMemory(peak: string | null, events: string | null, stat: st
   };
 }
 
-const cgroupDirs = (id: string) => [`/sys/fs/cgroup/system.slice/docker-${id}.scope`, `/sys/fs/cgroup/docker/${id}`];
+const cgroupDirs = (id: string) => {
+  const root = process.env.FACTORY_CGROUP_ROOT ?? "/sys/fs/cgroup"; // anderer Ort nur für Tests
+  return [`${root}/system.slice/docker-${id}.scope`, `${root}/docker/${id}`];
+};
 const memoryFile = (cfg: Config, id: string) => join(cfg.dataDir, "memory", `${id.replace(/[^a-f0-9]/g, "")}.json`);
 
 function sampleMemory(cfg: Config, c: Container) {
@@ -557,6 +569,116 @@ function takeMemory(cfg: Config, c: Container): MemorySample {
   try { rmSync(file, { force: true }); } catch {}
   return sample;
 }
+
+// ---------- Hänger erkennen ----------
+// Ein Lauf gilt als Hänger, wenn sein Protokoll `hangMinutes` still ist und der Container in dieser Zeit fast nichts rechnet.
+// Die Rechenlast kommt aus derselben cgroup wie der Speicher, abgetastet bei jedem Durchgang. Die Abtastungen stehen nur im
+// Arbeitsspeicher: Nach einem Neustart des Runners beginnt die Messung von vorn.
+
+export const HANG_MINUTES = 20;
+/** „Fast nichts“: im Schnitt unter 10 % eines Kerns */
+export const HANG_MAX_LOAD = 0.1;
+/** Ab dieser Stille zeigt die Statusseite „still seit …“ */
+const STILL_MINUTES = 10;
+/** Höchstens so viel darf das gemessene Fenster länger sein als `hangMinutes` (ausgefallene Durchgänge), sonst neu messen */
+const WINDOW_SLACK_MS = 10 * 60_000;
+/** Verbrauchte Rechenzeit eines Containers zu einem Zeitpunkt (t in ms, cpuUsec fortlaufend gezählt) */
+export type CpuSample = { t: number; cpuUsec: number };
+export type RunVerdict = { verdict: "arbeitet" | "still" | "haenger"; quietMinutes: number; load: number | null };
+
+/** Urteil über einen laufenden Container. `samples` nach Zeit geordnet; fehlt die Messung zu `now`, gilt er nie als Hänger. */
+export function runVerdict(o: { now: number; quietSince: number; samples: CpuSample[]; hangMinutes: number }): RunVerdict {
+  const windowMs = (o.hangMinutes > 0 ? o.hangMinutes : HANG_MINUTES) * 60_000; // aus: Rechenlast trotzdem zeigen
+  const quiet = Math.max(0, o.now - o.quietSince);
+  const last = o.samples.at(-1);
+  // Anfang des Fensters: jüngste Abtastung, die mindestens hangMinutes alt ist; sonst die älteste (Fenster noch nicht voll)
+  const full = o.samples.filter((s) => o.now - s.t >= windowMs).at(-1);
+  const base = full ?? o.samples[0];
+  const measured = !!last && last.t === o.now && !!base && base.t < last.t && last.cpuUsec >= base.cpuUsec;
+  const load = measured ? (last.cpuUsec - base.cpuUsec) / 1000 / (last.t - base.t) : null;
+  const hang = o.hangMinutes > 0 && quiet >= windowMs && load !== null && load < HANG_MAX_LOAD &&
+    !!full && o.now - full.t <= windowMs + WINDOW_SLACK_MS;
+  const still = quiet >= Math.min(STILL_MINUTES, o.hangMinutes > 0 ? o.hangMinutes : STILL_MINUTES) * 60_000;
+  return { verdict: hang ? "haenger" : still ? "still" : "arbeitet", quietMinutes: Math.floor(quiet / 60_000), load: load === null ? null : Math.round(load * 100) / 100 };
+}
+
+const cpuSamples = new Map<string, CpuSample[]>(); // Container-ID → Abtastungen
+
+/** Rechenzeit abtasten und urteilen. */
+function checkRun(cfg: Config, c: Container, now = Date.now()): RunVerdict {
+  const hangMinutes = cfg.hangMinutes ?? HANG_MINUTES;
+  let samples = cpuSamples.get(c.id ?? "") ?? [];
+  for (const dir of c.id ? cgroupDirs(c.id) : []) {
+    let usage: string | undefined;
+    try { usage = readFileSync(join(dir, "cpu.stat"), "utf8").match(/^usage_usec (\d+)$/m)?.[1]; } catch { continue; }
+    if (usage !== undefined) samples = [...samples, { t: now, cpuUsec: Number(usage) }];
+    break;
+  }
+  // Ältere als den Anfang des Fensters braucht niemand mehr
+  const first = samples.findLastIndex((s) => now - s.t >= (hangMinutes > 0 ? hangMinutes : HANG_MINUTES) * 60_000);
+  if (first > 0) samples = samples.slice(first);
+  if (c.id) cpuSamples.set(c.id, samples);
+  // Ein altes Protokoll des vorigen Laufs zählt nicht: frühestens ab dem Start des Containers
+  let quietSince = Date.parse(c.startedAt);
+  try { quietSince = Math.max(quietSince, statSync(join(jobDir(cfg, c.repo, c.issue), "claude.jsonl")).mtimeMs); } catch {}
+  return runVerdict({ now, quietSince, samples, hangMinutes });
+}
+
+/** Sind Claude und GitHub erreichbar? Jede HTTP-Antwort zählt. */
+async function networkUp(): Promise<boolean> {
+  const answers = await Promise.all(["https://api.anthropic.com/", "https://api.github.com/"].map((url) =>
+    fetch(url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(15_000) }).then(() => true, () => false)));
+  return answers.every(Boolean);
+}
+
+/** Letzter Werkzeug-Aufruf im Protokoll (für den Lauf-Bericht eines Hängers) */
+export function lastCommand(jsonlTail: string): string | null {
+  const lines = jsonlTail.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"tool_use"')) continue;
+    let ev: any;
+    try { ev = JSON.parse(lines[i]); } catch { continue; }
+    if (ev?.type !== "assistant" || !Array.isArray(ev.message?.content)) continue;
+    const call = ev.message.content.findLast((x: any) => x?.type === "tool_use");
+    if (!call) continue;
+    const detail = call.input?.command ?? call.input?.description ?? call.input?.file_path ?? call.input?.skill;
+    return redact(detail ? `${call.name}: ${detail}` : String(call.name)).slice(0, 500);
+  }
+  return null;
+}
+
+// ---------- Wiederanlauf: eine Regel für alle Abbrüche ohne Ergebnis ----------
+
+export type AbortCause = "hang" | "crash" | "lost" | "no-result";
+/** Warum der Runner selbst einen laufenden Container beendet hat */
+export type Stop = { cause: "hang" | "limit" | "network" | "timeout"; problem: string; quietMinutes?: number };
+/** Hänger, Absturz, verlorener Lauf und Ende ohne Ergebnis lösen zusammen höchstens so viele Neustarts aus */
+export const MAX_RESTARTS = 1;
+const RUNNING_STAGE: Record<Phase, string> = { check: "checking", build: "working", accept: "accepting" };
+const CAUSE_TEXT: Record<AbortCause, string> = {
+  hang: "ist hängen geblieben (lange keine Ausgabe, keine Rechenlast) und wurde von der Factory beendet",
+  crash: "ist abgestürzt", lost: "ging verloren (z. B. durch einen Neustart des Servers)", "no-result": "endete, ohne ein Ergebnis zu melden",
+};
+const runKey = (c: Container) => `${c.name}@${c.startedAt}`;
+const lastRestarts = new Map<string, { at: string; repo: string; issue: number; phase: Phase; cause: AbortCause }>(); // dataDir → letzter Neustart
+
+/** Darf dieser Abbruch neu starten? Wiederholt sich die Auswertung desselben Laufs, bleibt es bei der ersten Antwort. */
+const mayRestart = (st: IssueState, run: string) => st.restart?.run === run || (st.restarts ?? 0) < MAX_RESTARTS;
+
+/** Neustart vormerken; der nächste freie Platz startet dieselbe Phase mit demselben Auftrag. Kein Issue-Kommentar, das zeigt die Statusseite. */
+async function planRestart(cfg: Config, repo: string, issue: Issue, restart: NonNullable<IssueState["restart"]>) {
+  const stage = RUNNING_STAGE[restart.phase];
+  if (stageOf(issue) !== stage) await setStage(repo, issue, stage);
+  // Erst nach den GitHub-Aufrufen zählen: Scheitern sie, wird derselbe Abbruch im nächsten Durchgang neu ausgewertet
+  const st = getState(cfg, repo, issue.number);
+  if (st.restart?.run !== restart.run) {
+    setState(cfg, repo, issue.number, { ...st, restarts: (st.restarts ?? 0) + 1, restart, running: undefined, stopped: undefined });
+    lastRestarts.set(cfg.dataDir, { at: new Date().toISOString(), repo, issue: issue.number, phase: restart.phase, cause: restart.cause });
+    log("job:restart", { repo, issue: issue.number, phase: restart.phase, mode: restart.mode, cause: restart.cause });
+  }
+}
+
+const restartFailedNote = "Die Factory hatte den Auftrag schon einmal selbst neu gestartet. Noch einmal versucht sie es nicht, damit keine Endlosschleife entsteht.";
 
 async function listContainers(): Promise<Container[]> {
   const names = (await docker(["ps", "-a", "--filter", "label=software-factory=1", "--format", "{{.Names}}"])).split("\n").filter(Boolean);
@@ -663,6 +785,10 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
   chownSync(scen, CONTAINER_UID, CONTAINER_UID);
   const scenarioMount = phase === "check" ? ["-v", `${scen}:/scenarios`] : phase === "accept" ? ["-v", `${scen}:/scenarios:ro`] : [];
   await setStage(repo, issue, status);
+  // Vor dem Start festhalten: Kommt der Container nicht hoch (z. B. Job-Image nicht baubar), zählt das wie ein verlorener
+  // Lauf. Sonst versuchte es jeder Durchgang neu, ohne Ende.
+  const { restart: _done, stopped: _old, ...state } = getState(cfg, repo, issue.number);
+  setState(cfg, repo, issue.number, { ...state, running: { phase, mode } });
   await syncBoard(cfg, issue.url, status);
 
   const ghToken = (await gh(["auth", "token"])).trim();
@@ -717,8 +843,6 @@ async function checkBuild(repo: string, issue: number, dir: string, prUrl?: stri
 
 // ---------- Nutzungslimit von Claude (5-Stunden- bzw. Wochenfenster) ----------
 
-/** Nach so vielen Minuten Stille im Protokoll gilt ein Lauf mit Limit-Meldung als hängend. */
-export const LIMIT_HANG_MINUTES = 10;
 /** Puffer nach der Rücksetzzeit, bevor es weitergeht. */
 export const LIMIT_RESUME_BUFFER_MS = 5 * 60_000;
 /** Ohne Rücksetzzeit in der Meldung: so lange warten und dann vorsichtig neu versuchen. */
@@ -943,8 +1067,8 @@ function pruneArchive(cfg: Config) {
   } catch {}
 }
 
-/** Wertet einen beendeten Container aus und räumt ihn weg. `reason` = Grund, warum der Runner ihn beendet hat. */
-async function finish(cfg: Config, c: Container, reason?: string) {
+/** Wertet einen beendeten Container aus und räumt ihn weg. `stop` = Grund, warum der Runner ihn beendet hat. */
+async function finish(cfg: Config, c: Container, stop?: Stop) {
   const dir = jobDir(cfg, c.repo, c.issue);
   const status: { status?: string; step?: string; pr?: string; unresolved?: boolean } = readJobJson(join(dir, "status.json")) ?? {};
   let result: any = {};
@@ -956,17 +1080,33 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     build: ["accepting", "question", "failed"],
     accept: ["review", "working", "question", "failed"], // working = Rückgabe an die Entwicklung
   };
-  let problem = reason ?? null;
-  if (!problem && !(status.status && endStates[c.phase].includes(status.status))) problem = "Der Lauf hat kein Ergebnis gemeldet.";
-  if (!problem && (c.exitCode !== 0 || result.is_error)) problem = `Claude Code wurde mit einem Fehler beendet (Exit-Code ${c.exitCode}).`;
+  // Beendet der Runner einen Lauf und scheitert danach GitHub, läuft die Auswertung später ohne `stop` noch einmal
+  const run = runKey(c);
+  const st0 = getState(cfg, c.repo, c.issue);
+  if (!stop && st0.stopped?.run === run && c.exitCode !== 0) stop = st0.stopped;
+  let problem = stop?.problem ?? null;
+  // Abbruch ohne Ergebnis: darf einmal neu starten. Zeitlimit, rote Checks, geänderte Spec und gemeldetes „failed“ nicht.
+  let cause: AbortCause | null = stop?.cause === "hang" ? "hang" : null;
+  if (!problem && !(status.status && endStates[c.phase].includes(status.status))) {
+    problem = "Der Lauf hat kein Ergebnis gemeldet.";
+    cause = c.exitCode !== 0 || result.is_error ? "crash" : "no-result";
+  }
+  if (!problem && (c.exitCode !== 0 || result.is_error)) {
+    problem = `Claude Code wurde mit einem Fehler beendet (Exit-Code ${c.exitCode}).`;
+    if (status.status !== "failed") cause = "crash";
+  }
   if (!problem && c.phase === "build" && status.status === "accepting") problem = await checkBuild(c.repo, c.issue, dir, status.pr);
   const ended = !problem;
   // Lauf ohne gültiges Ergebnis, weil das Nutzungslimit erreicht war oder das Netz weg war → Pause statt Fehlschlag
-  const hit = ended ? null : limitHit(tail) ?? networkHit(tail);
-  const metricStatus = ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : hit ? "paused" : "failed";
+  const hit = ended ? null
+    : stop?.cause === "network" ? { resetsAt: Date.now() + NETWORK_WAIT_MS, type: "network" }
+    : limitHit(tail) ?? networkHit(tail);
+  const restarting = !ended && !hit && !!cause && mayRestart(st0, run);
+  const metricStatus = ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : hit ? "paused" : restarting ? "restarted" : "failed";
+  const metricCause = ended ? null : hit ? null : cause ?? stop?.cause ?? null;
 
   log("job:finished", {
-    repo: c.repo, issue: c.issue, phase: c.phase, exitCode: c.exitCode, status: metricStatus, problem,
+    repo: c.repo, issue: c.issue, phase: c.phase, exitCode: c.exitCode, status: metricStatus, problem, cause: metricCause,
     minutes: result.duration_ms ? Math.round(result.duration_ms / 60000) : null,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, skillsRef: c.skillsRef ?? null,
   });
@@ -980,10 +1120,10 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     const st = getState(cfg, c.repo, c.issue);
     const short = Number.isFinite(seconds) && seconds < LIMIT_SHORT_RUN_MINUTES * 60;
     // Nur einmal je Lauf zählen: Wirft ein GitHub-Aufruf unten (bei Netzausfall wahrscheinlich), läuft finish() erneut.
-    const pausedRun = `${c.name}@${c.finishedAt}`;
+    const pausedRun = run;
     const shortLimitPauses = st.pausedRun === pausedRun ? (st.shortLimitPauses ?? 0) : short ? (st.shortLimitPauses ?? 0) + 1 : 0;
     // Phase und Art des Auftrags merken: Nach der Pause geht es genau damit weiter (ohne Issue-Kommentar)
-    setState(cfg, c.repo, c.issue, { ...st, shortLimitPauses, pausedPhase: c.phase, pausedMode: c.mode, pausedRun });
+    setState(cfg, c.repo, c.issue, { ...st, shortLimitPauses, pausedPhase: c.phase, pausedMode: c.mode, pausedRun, running: undefined, restart: undefined });
     const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
     const fenster = hit.type === "five_hour" ? "5-Stunden-Limit" : hit.type.startsWith("seven_day") ? "Wochenlimit" : "Nutzungslimit";
     const grund = hit.type === "network" ? "an einem Netzausfall (Claude oder GitHub nicht erreichbar)" : `am ${fenster} von Claude`;
@@ -1000,6 +1140,9 @@ async function finish(cfg: Config, c: Container, reason?: string) {
       await syncBoard(cfg, issue.url, "paused");
       // Bewusst kein Issue-Kommentar (Wunsch des Nutzers): Pause und Limits zeigt die Statusseite.
     }
+  } else if (restarting) {
+    const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
+    await planRestart(cfg, c.repo, issue, { phase: c.phase, mode: c.mode, cause: cause!, run });
   } else {
     let detail = typeof result.result === "string" ? result.result.slice(-1500) : "";
     if (!detail) detail = errTail.slice(-800);
@@ -1008,9 +1151,10 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     await setStage(c.repo, issue, "failed");
     await syncBoard(cfg, issue.url, "failed");
     await comment(c.repo, c.issue, `failed:${c.phase}`,
-      `### ⚠️ Der Lauf wurde ohne gültiges Ergebnis beendet\n\n**Grund:** ${problem}\n\n` +
+      `### ⚠️ Der Lauf wurde ohne gültiges Ergebnis beendet\n\n**Grund:** ${problem}${cause ? ` ${restartFailedNote}` : ""}\n\n` +
       (detail ? "Letzte Ausgabe:\n```\n" + detail + "\n```\n\n" : "") +
       `_Schreib einen Kommentar mit einem Hinweis, dann versucht die Factory es erneut._`);
+    setState(cfg, c.repo, c.issue, { ...getState(cfg, c.repo, c.issue), running: undefined, restart: undefined });
   }
   // Erst jetzt festhalten: Wirft ein GitHub-Aufruf oben (z. B. GitHub nicht erreichbar), bleibt der Container
   // stehen und finish() läuft im nächsten Durchlauf erneut. Stünde das hier vorher, käme der Lauf doppelt in die Statistik.
@@ -1021,7 +1165,8 @@ async function finish(cfg: Config, c: Container, reason?: string) {
     mkdirSync(runsDir, { recursive: true });
     writeFileSync(join(runsDir, `${new Date().toISOString().replace(/[:.]/g, "-")}__${c.repo.replace("/", "__")}__${c.issue}__${c.phase}.json`), JSON.stringify({
       repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode, exitCode: c.exitCode,
-      status: metricStatus, problem, reported: status,
+      status: metricStatus, cause: metricCause, problem, reported: status,
+      ...(cause === "hang" ? { hang: { step: status.step || c.phase, lastCommand: lastCommand(tail), quietMinutes: stop?.quietMinutes ?? null } } : {}),
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail, skillsRef: c.skillsRef ?? null,
       memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
@@ -1031,7 +1176,7 @@ async function finish(cfg: Config, c: Container, reason?: string) {
   // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
-    status: metricStatus, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
+    status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model, skillsRef: c.skillsRef ?? null,
     memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
   }) + "\n");
@@ -1193,19 +1338,50 @@ async function syncPreviews(cfg: Config, repo: string, issues: Issue[]) {
 
 // ---------- Hauptschleife ----------
 
-/** Ein Lauf ging verloren (z. B. Server-Neustart): einmal automatisch neu starten, danach entscheidet der Mensch. */
-async function lostJob(cfg: Config, repo: string, issue: Issue): Promise<boolean> {
-  const s = getState(cfg, repo, issue.number);
-  if ((s.lostRetries ?? 0) < 1) { setState(cfg, repo, issue.number, { ...s, lostRetries: (s.lostRetries ?? 0) + 1 }); return true; }
-  await setStage(repo, issue, "failed");
-  await syncBoard(cfg, issue.url, "failed");
-  await comment(repo, issue.number, `failed:${lastFactoryMarker(issue)?.phase ?? "build"}`,
-    `### ⚠️ Der Lauf ist wiederholt verloren gegangen\n\nDie Factory startet ihn nicht noch einmal automatisch, damit keine Endlosschleife entsteht.\n\n_Schreib einen Kommentar, dann versucht sie es erneut._`);
-  resetState(cfg, repo, issue.number);
-  return false;
+/** Ein Lauf ging verloren (Container weg, nicht ausgewertet): einmal neu starten, danach entscheidet der Mensch. */
+async function lostRun(cfg: Config, repo: string, issue: Issue, running: NonNullable<IssueState["running"]>): Promise<void> {
+  const run = `verloren@${new Date().toISOString()}`;
+  const restarting = mayRestart(getState(cfg, repo, issue.number), run);
+  log("job:lost", { repo, issue: issue.number, phase: running.phase, mode: running.mode });
+  if (restarting) await planRestart(cfg, repo, issue, { ...running, cause: "lost", run });
+  else {
+    // Kommentar zuerst: Scheitert GitHub dazwischen, gilt der Lauf im nächsten Durchgang noch als verloren
+    await comment(repo, issue.number, `failed:${running.phase}`,
+      `### ⚠️ Der Lauf ist verloren gegangen\n\n${restartFailedNote}\n\n_Schreib einen Kommentar, dann versucht sie es erneut._`);
+    await setStage(repo, issue, "failed");
+    await syncBoard(cfg, issue.url, "failed");
+    setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), running: undefined, restart: undefined });
+  }
+  archiveRun(cfg, repo, issue.number, running.phase);
+  appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
+    t: new Date().toISOString(), repo, issue: issue.number, phase: running.phase, mode: running.mode,
+    status: restarting ? "restarted" : "failed", cause: "lost", exitCode: null, seconds: null, turns: null, costUsd: null, model: cfg.model,
+  }) + "\n");
 }
 
-async function tickRepo(cfg: Config, repo: string, containers: Container[], slots: { free: number }, limitPaused: boolean, skills: SkillsGate) {
+// ---------- Status-Datei: das Urteil des Runners für die Statusseite ----------
+
+type RunStatus = { repo: string; issue: number; phase: Phase } & RunVerdict;
+const runnerStatusFile = (cfg: Config) => join(cfg.dataDir, "state", "runner-status.json");
+/** Ersetzt die Status-Datei in einem Zug. Ein Fehler dabei stört nie einen Lauf. */
+async function writeRunnerStatus(cfg: Config, judged: RunStatus[]) {
+  try {
+    const file = runnerStatusFile(cfg);
+    let lastRestart = lastRestarts.get(cfg.dataDir) ?? null;
+    if (!lastRestart) try { lastRestart = JSON.parse(readFileSync(file, "utf8")).lastRestart ?? null; } catch {}
+    // Gerade gestartete Läufe sind noch nicht beurteilt
+    const live = (await listContainers()).filter((c) => c.running);
+    const isLive = (r: RunStatus) => live.some((c) => c.repo === r.repo && c.issue === r.issue);
+    const fresh = live.filter((c) => !judged.some((r) => r.verdict !== "haenger" && r.repo === c.repo && r.issue === c.issue && r.phase === c.phase))
+      .map((c): RunStatus => ({ repo: c.repo, issue: c.issue, phase: c.phase, verdict: "arbeitet", quietMinutes: 0, load: null }));
+    const runs = [...judged.filter((r) => (isLive(r) || r.verdict === "haenger") && !fresh.some((f) => f.repo === r.repo && f.issue === r.issue)), ...fresh];
+    mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
+    writeFileSync(`${file}.neu`, JSON.stringify({ at: new Date().toISOString(), pollSeconds: cfg.pollSeconds, runs, lastRestart, pause: activeLimitPause(cfg) }));
+    renameSync(`${file}.neu`, file);
+  } catch (e) { log("status:error", { error: String(e) }); }
+}
+
+async function tickRepo(cfg: Config, repo: string, containers: Container[], unfinished: Container[], slots: { free: number }, limitPaused: boolean, skills: SkillsGate) {
   // limitPaused kann in diesem Durchlauf gesetzt werden (Vorsorge), deshalb änderbar
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
     // Sub-Issues (z. B. Tickets aus /to-tickets) sind Teil ihrer Spec und keine eigenen Aufgaben
@@ -1218,6 +1394,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     log("job:stopped", { repo, issue: c.issue, reason: "Label entfernt oder Issue geschlossen" });
     await docker(["kill", c.name]).catch(() => {});
     await docker(["rm", "-f", c.name]).catch(() => {});
+    resetState(cfg, repo, c.issue);
     slots.free++;
   }
 
@@ -1250,34 +1427,55 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
       if (status) await syncBoard(cfg, issue.url, status, step);
       continue;
     }
+    // Beendet, aber noch nicht ausgewertet (z. B. GitHub kurz weg): Das holt der nächste Durchgang nach, erst dann geht es weiter
+    if (unfinished.some((c) => c.repo === repo && c.issue === issue.number)) continue;
     if (!status) { await setStage(repo, issue, "new"); }
-    const current = stageOf(issue)!;
+    let current = stageOf(issue)!;
     await syncBoard(cfg, issue.url, current);
     if (current === "done") continue;
+
+    // Gestartet, aber Container weg und nie ausgewertet → verlorener Lauf. Ein Bau kann schon „Abnahme“ gemeldet haben.
+    // Jeder andere Status ist ein gemeldetes Ergebnis oder vom Menschen gesetzt und gilt.
+    const { running: lost } = getState(cfg, repo, issue.number);
+    if (lost) {
+      if (current === RUNNING_STAGE[lost.phase] || (lost.phase === "build" && current === "accepting")) {
+        await lostRun(cfg, repo, issue, lost);
+        current = stageOf(issue)!;
+        if (current === "failed") continue;
+      } else setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), running: undefined });
+    }
 
     // Was als Nächstes zu tun ist
     let phase: Phase | null = null;
     let mode: Mode = "new";
     let prUrl: string | undefined;
-    let lost = false;
+    let why: string | undefined;
     const marker = lastFactoryMarker(issue);
     const answered = humanCommentsSinceFactory(cfg, issue).length > 0;
     // Ein Hinweis während des Laufs steht vor dem Abschluss-Kommentar der Factory und zählt sonst nicht.
     // Nach einem Fehlschlag oder im Review löst er wie ein neuer Kommentar den nächsten Lauf aus.
     const noted = answered || unreadHumanComments(cfg, issue, getState(cfg, repo, issue.number).seenUntil).length > 0;
-    if (current === "new") phase = "check";
-    else if (current === "checking") { phase = "check"; mode = "retry"; lost = true; }          // Prüf-Job verloren
+    const { restart } = getState(cfg, repo, issue.number);
+    if (restart && current === RUNNING_STAGE[restart.phase]) {                                  // Neustart nach einem Abbruch ohne Ergebnis
+      phase = restart.phase;
+      mode = resumeMode(phase, restart.mode);
+      if (phase === "build") prUrl = (await findPr(repo, issue.number, "open"))?.url;
+      why = `Automatischer Neustart: Der vorige Lauf dieser Phase ${CAUSE_TEXT[restart.cause]}. Nimm seinen Stand auf (Branch, Tickets, gesicherte Arbeit, Dateien unter /work), statt von vorn zu beginnen.`;
+    }
+    else if (current === "new") phase = "check";
+    else if (current === "checking") { phase = "check"; mode = "retry"; }
     else if (current === "approved") phase = "build";
     else if (current === "working") {
       phase = "build";
-      mode = marker?.status === "rework" ? "rework" : "retry";                                  // Rückgabe aus der Abnahme oder Job verloren
-      lost = mode === "retry";
+      mode = marker?.status === "rework" ? "rework" : "retry";                                  // Rückgabe aus der Abnahme
       if (mode === "rework") prUrl = (await findPr(repo, issue.number, "open"))?.url;
     }
     else if (current === "accepting") { phase = "accept"; prUrl = (await findPr(repo, issue.number, "open"))?.url; }
     else if (answered && current === "question") { phase = (marker?.phase as Phase) ?? "check"; mode = "answer"; }
     else if (answered && current === "rejected") { phase = "check"; mode = "answer"; }
-    else if (noted && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry"; }
+    else if (noted && current === "failed") { phase = (marker?.phase as Phase) ?? "build"; mode = "retry";
+      setState(cfg, repo, issue.number, { ...getState(cfg, repo, issue.number), restarts: 0 });  // Der Mensch stößt neu an → Zähler von vorn
+    }
     else if (current === "paused") {                                                            // Limit-Pause vorbei → dort weitermachen
       const st = getState(cfg, repo, issue.number);
       phase = st.pausedPhase ?? (marker?.phase as Phase) ?? "build";
@@ -1306,18 +1504,17 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
     // Vorab-Prüfung (alle Phasen): ohne den geprüften Skill-Stand startet kein Lauf. Das Issue bleibt in seinem Status
     // und startet von selbst, sobald der Stand wieder stimmt.
     if (!skills.ok) { await noteSkillsStop(repo, issue, skills); continue; }
-    if (lost && !(await lostJob(cfg, repo, issue))) continue;
 
     if (phase === "accept") {
       if (!prUrl) prUrl = (await findPr(repo, issue.number, "open"))?.url;
       const reworks = reworksSinceApproval(issue);
       const last = reworks >= cfg.maxReworks;
       await launch(cfg, skills, repo, issue, "accept", mode, prUrl,
-        `Abnahme-Runde: ${reworks + 1}${last ? " (letzte Runde: keine Rückgabe mehr. Bestanden → accepted, sonst unresolved)" : ""}`);
+        `${why ? `${why}\n- ` : ""}Abnahme-Runde: ${reworks + 1}${last ? " (letzte Runde: keine Rückgabe mehr. Bestanden → accepted, sonst unresolved)" : ""}`);
     } else {
       await launch(cfg, skills, repo, issue, phase, mode, prUrl, current === "paused"
         ? "Fortsetzung nach einer Pause wegen des Nutzungslimits von Claude. Kein Fehler im Code: Mach genau dort weiter, wo der letzte Lauf aufgehört hat. Übernimm gesicherte Arbeit (Liste in diesem Prompt, falls vorhanden), baue fertige Tickets nicht neu."
-        : undefined);
+        : why);
     }
     slots.free--;
   }
@@ -1325,46 +1522,60 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], slot
   await syncPreviews(cfg, repo, issues).catch((e) => log("preview:error", { repo, error: String(e) }));
 }
 
+/** Vom Runner beendeten Lauf auswerten. Der Grund wird vorher festgehalten, falls die Auswertung wiederholt werden muss. */
+async function stopRun(cfg: Config, c: Container, stop: Stop) {
+  setState(cfg, c.repo, c.issue, { ...getState(cfg, c.repo, c.issue), stopped: { ...stop, run: runKey(c) } });
+  await docker(["kill", c.name]).catch(() => {});
+  await finish(cfg, { ...c, running: false, exitCode: 137, finishedAt: new Date().toISOString() }, stop);
+}
+
 async function tick(cfg: Config, skills: SkillsGate = checkSkills(cfg)) {
+  const judged: RunStatus[] = [];
+  try { await tickRuns(cfg, skills, judged); }
+  finally { await writeRunnerStatus(cfg, judged); }
+}
+
+async function tickRuns(cfg: Config, skills: SkillsGate, judged: RunStatus[]) {
   pruneArchive(cfg);
   let containers = await listContainers();
+  for (const id of cpuSamples.keys()) if (!containers.some((c) => c.id === id)) cpuSamples.delete(id);
 
-  // 1. Beendete Container auswerten, zu lange laufende stoppen und als Fehlschlag erfassen
+  // 1. Beendete Container auswerten, Hänger und zu lange laufende stoppen
   for (const c of containers) {
     try {
       if (!c.running) { await finish(cfg, c); continue; }
       sampleMemory(cfg, c);
-      const minutes = (Date.now() - Date.parse(c.startedAt)) / 60000;
-      // Claude steht am Limit, beendet sich aber nicht → beenden; finish() erkennt das Limit und pausiert
-      const jsonl = join(jobDir(cfg, c.repo, c.issue), "claude.jsonl");
-      const quiet = existsSync(jsonl) ? (Date.now() - statSync(jsonl).mtimeMs) / 60000 : 0;
-      const jtail = readJobFile(jsonl, 500_000) ?? "";
+      const jtail = readJobFile(join(jobDir(cfg, c.repo, c.issue), "claude.jsonl"), 500_000) ?? "";
       saveLimits(cfg, parseLimits(jtail)); // laufend: Auslastung und Rücksetzzeiten beider Fenster
-      if (quiet >= LIMIT_HANG_MINUTES && limitHit(jtail)) {
-        log("limit:hang", { repo: c.repo, issue: c.issue, quietMinutes: Math.round(quiet) });
-        await docker(["kill", c.name]).catch(() => {});
-        await finish(cfg, { ...c, running: false, exitCode: 137, finishedAt: new Date().toISOString() },
-          "Am Nutzungslimit von Claude stehen geblieben.");
-        continue;
-      }
-      if (minutes > cfg.jobTimeoutMinutes) {
+      const v = checkRun(cfg, c);
+      judged.push({ repo: c.repo, issue: c.issue, phase: c.phase, ...v });
+      const minutes = (Date.now() - Date.parse(c.startedAt)) / 60000;
+      if (v.verdict === "haenger") {
+        // Steht Claude am Limit oder ist das Netz weg, ist das kein Hänger: pausieren
+        const cause = limitHit(jtail) ? "limit" : await networkUp() ? "hang" : "network";
+        log("job:hang", { repo: c.repo, issue: c.issue, phase: c.phase, cause, quietMinutes: v.quietMinutes, load: v.load });
+        if (cause !== "hang") judged[judged.length - 1].verdict = "still";
+        await stopRun(cfg, c, { cause, quietMinutes: v.quietMinutes, problem: cause === "limit" ? "Am Nutzungslimit von Claude stehen geblieben."
+          : cause === "network" ? "Claude oder GitHub ist nicht erreichbar."
+          : `Der Lauf ist hängen geblieben: ${v.quietMinutes} Minuten keine Ausgabe und kaum Rechenlast.` });
+      } else if (minutes > cfg.jobTimeoutMinutes) {
         log("job:timeout", { repo: c.repo, issue: c.issue, minutes: Math.round(minutes) });
-        await docker(["kill", c.name]).catch(() => {});
-        await finish(cfg, { ...c, running: false, exitCode: 137, finishedAt: new Date().toISOString() },
-          `Zeitlimit von ${cfg.jobTimeoutMinutes} Minuten überschritten.`);
+        await stopRun(cfg, c, { cause: "timeout", problem: `Zeitlimit von ${cfg.jobTimeoutMinutes} Minuten überschritten.` });
       }
     } catch (e) {
       log("finish:error", { repo: c.repo, issue: c.issue, error: String(e) });
     }
   }
-  containers = (await listContainers()).filter((c) => c.running);
+  const all = await listContainers();
+  containers = all.filter((c) => c.running);
+  const unfinished = all.filter((c) => !c.running);
   const slots = { free: cfg.maxParallel - containers.length };
   // Wecker: abgelaufene Pause → einmal nachfragen (nur ohne laufende Läufe, die teilen sich das Limit)
   const limitPaused = containers.length === 0 ? await wakeLimitPause(cfg).catch((e) => { log("limit:error", { error: String(e) }); return true; }) : !!activeLimitPause(cfg);
 
   // Ein fehlerhaftes Repo darf die anderen nicht blockieren
   for (const repo of cfg.repos) {
-    try { await tickRepo(cfg, repo, containers, slots, limitPaused, skills); }
+    try { await tickRepo(cfg, repo, containers, unfinished, slots, limitPaused, skills); }
     catch (e) { log("repo:error", { repo, error: String(e) }); }
   }
   // Höchstens einmal im Monat: gibt es einen neueren Skill-Stand? Nur ein Hinweis, blockiert nichts.

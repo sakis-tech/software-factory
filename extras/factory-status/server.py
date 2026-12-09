@@ -14,16 +14,44 @@ PORT = int(os.environ.get("PORT", "4100"))
 DATA = Path("/var/lib/software-factory")
 CONFIG = Path("/etc/software-factory/config.json")
 HERE = Path(__file__).resolve().parent
-QUIET_WARN = 10 * 60   # so lange ohne Lebenszeichen → "ungewöhnlich still"
-QUIET_HANG = 20 * 60   # so lange ohne Lebenszeichen → "hängt vermutlich"
+BUSY_LOAD = 0.1        # ab so vielen Kernen im Schnitt rechnet ein stiller Lauf noch (wie im Runner)
+STALE_TICKS = 5        # älter als so viele Durchgänge → Status-Datei des Runners gilt als veraltet
 
 STATUS_DE = {
     "new": "Neu", "checking": "In Prüfung", "question": "Rückfrage", "rejected": "Abgelehnt",
     "approved": "Freigegeben", "working": "In Arbeit", "accepting": "Abnahme", "review": "Review",
     "done": "Fertig", "failed": "Fehlgeschlagen", "paused": "Pause (Limit/Netz)",
+    "restarted": "neu gestartet",
 }
 STEP_DE = {"architecture": "Architektur", "implementing": "Umsetzung", "verifying": "Tests"}
 PHASE_DE = {"check": "Prüfung", "build": "Bau", "accept": "Abnahme"}
+CAUSE_DE = {"hang": "Hänger erkannt", "crash": "Lauf abgestürzt", "lost": "Lauf verloren gegangen", "no-result": "Lauf ohne Ergebnis beendet"}
+
+
+def runner_status():
+    """Urteil des Runners über die laufenden Läufe (Status-Datei). "problem" ist gesetzt, wenn sie fehlt oder veraltet ist."""
+    try:
+        s = json.loads((DATA / "state" / "runner-status.json").read_text())
+        at = iso_to_ts(s["at"])
+        age = now() - at
+        if age > STALE_TICKS * float(s.get("pollSeconds") or 60):
+            return {**s, "problem": f"Die Status-Datei der Factory ist veraltet (letzter Durchgang vor {int(age // 60)} Min)."}
+        return {**s, "problem": None}
+    except Exception:
+        return {"runs": [], "lastRestart": None, "problem": "Die Status-Datei der Factory fehlt oder ist nicht lesbar."}
+
+
+def restart_text(rs, repo, job):
+    """„Hänger erkannt, neu gestartet (14:05)“, wenn dieser Lauf der Neustart ist (gleiche Phase, bald danach gestartet), sonst None."""
+    r = rs.get("lastRestart")
+    if not r or (r.get("repo"), r.get("issue"), r.get("phase")) != (repo, job["issue"], job["phase"]):
+        return None
+    ts = iso_to_ts(r.get("at", ""))
+    if not ts or not job["started"] or not -60 <= job["started"] - ts <= 3600:
+        return None
+    return f"{CAUSE_DE.get(r.get('cause'), r.get('cause'))}, neu gestartet" + (f" ({datetime.fromtimestamp(ts).strftime('%d.%m. %H:%M')})" if ts else "")
+
+
 def limit_pause():
     """Aktive Pause wegen Claude-Nutzungslimit (vom Runner geschrieben) oder None."""
     try:
@@ -517,7 +545,7 @@ EVENT_DE = {
     "runner:started": "Factory gestartet", "job:started": "Lauf gestartet", "job:finished": "Lauf beendet",
     "job:done": "Feature fertig (gemergt)", "job:stopped": "Lauf gestoppt", "preview:started": "Vorschau gestartet",
     "preview:stopped": "Vorschau gestoppt", "repo:error": "GitHub-Fehler", "board:sync-error": "Board-Fehler",
-    "image:building": "Baut Job-Image", "image:built": "Job-Image fertig",
+    "image:building": "Baut Job-Image", "job:hang": "Lauf steht still", "job:restart": "Automatischer Neustart", "image:built": "Job-Image fertig",
 }
 
 
@@ -537,6 +565,8 @@ def timeline(events):
             txt += f" → {STATUS_DE.get(e.get('status'), e.get('status'))}"
             if e.get("minutes") is not None:
                 txt += f", {e['minutes']} Min"
+        if e["event"] == "job:restart":
+            txt += f" ({CAUSE_DE.get(e.get('cause'), e.get('cause'))})"
         bad = e["event"] in ("repo:error", "board:sync-error") or (e["event"] == "job:finished" and e.get("status") == "failed")
         out.append({"ts": e["ts"], "text": txt, "bad": bad, "detail": short(e.get("problem") or e.get("error") or "", 200)})
     return out[-15:][::-1]
@@ -560,6 +590,14 @@ def build_status():
     gh_errors = [e for e in events if e["event"] == "repo:error" and e["ts"] and t - e["ts"] < 5 * 60]
     waiting = [i for i in iss if i["stage"] in NEEDS_HUMAN]
 
+    rs = runner_status()
+    verdicts = {r.get("issue"): r for r in rs["runs"] if r.get("repo") == repo}
+    for j in js:
+        j["verdict"] = None if rs["problem"] or not j["running"] else verdicts.get(j["issue"], {"verdict": "arbeitet", "quietMinutes": 0, "load": None})
+        if j["verdict"]:
+            j["verdict"]["busy"] = (j["verdict"].get("load") or 0) >= BUSY_LOAD
+        j["restart"] = restart_text(rs, repo, j)
+
     sk = skills()
     gate = sk.get("gate") or {}
 
@@ -570,26 +608,30 @@ def build_status():
         level, title = "bad", "Skill-Stand passt nicht"
         detail = (str(gate.get("reason", "")) + " Es startet kein neuer Lauf" + (", der laufende läuft zu Ende" if running else "") +
                   ". Abhilfe: " + str(gate.get("fix", "")).replace("`", ""))
+    elif rs["problem"]:
+        level, title = "warn", "Stand unbekannt"
+        detail = rs["problem"] + (f" Es läuft #{running[0]['issue']}, ob der Lauf arbeitet, ist gerade nicht zu sehen." if running else "")
     elif running:
         j = running[0]
-        quiet = t - (j["lastSign"] or j["started"] or t)
+        v = j["verdict"]
         elapsed = t - (j["started"] or t)
         what = f"#{j['issue']} · {j['phaseDe'] or 'Lauf'}" + (f" · {j['stepDe']}" if j.get("stepDe") and j.get("phase") == "build" else "")
-        busy = (j.get("cpu") or 0) >= 5
-        if quiet >= QUIET_WARN and busy:
+        if v["verdict"] == "haenger":
+            level, title = "bad", "Hänger erkannt"
+            detail = f"{what}: still seit {v['quietMinutes']} Min und kaum Rechenlast. Die Factory beendet den Lauf."
+        elif v["verdict"] == "still" and v["busy"]:
             level, title = "ok", "Arbeitet (still)"
-            detail = f"{what}: seit {int(quiet // 60)} Min keine Ausgabe, aber der Container rechnet ({j['cpu']:.0f} % CPU) – vermutlich laufen Tests."
-        elif quiet >= QUIET_HANG:
-            level, title = "bad", "Hängt vermutlich"
-            detail = f"{what}: seit {int(quiet // 60)} Min kein Lebenszeichen und kaum CPU-Last."
-        elif quiet >= QUIET_WARN:
+            detail = f"{what}: still seit {v['quietMinutes']} Min, aber der Container rechnet, vermutlich laufen Tests."
+        elif v["verdict"] == "still":
             level, title = "warn", "Ungewöhnlich still"
-            detail = f"{what}: seit {int(quiet // 60)} Min keine Ausgabe (kann bei langen Tests normal sein)."
+            detail = f"{what}: still seit {v['quietMinutes']} Min."
         elif elapsed > timeout_min * 60 * 0.85:
             level, title = "warn", "Arbeitet – kurz vor Zeitlimit"
             detail = f"{what}: läuft seit {int(elapsed // 60)} von max. {timeout_min} Min."
         else:
             level, title, detail = "ok", "Arbeitet", what
+        if j["restart"]:
+            detail += f" · {j['restart']}"
     elif limit_pause() or any(i["stage"] == "paused" for i in iss):
         lp = limit_pause()
         p = next((i for i in iss if i["stage"] == "paused"), None)
@@ -626,7 +668,7 @@ def build_status():
     return {
         "tickets": tix,
         "now": t, "level": level, "title": title, "detail": detail, "repo": repo,
-        "timeoutMin": timeout_min, "quietWarnMin": QUIET_WARN // 60, "quietHangMin": QUIET_HANG // 60,
+        "timeoutMin": timeout_min, 
         "services": [runner, lead, remote], "jobs": js, "issues": iss[:10],
         "timeline": timeline(events), "today": today_metrics(),
         "limits": limits(), "limitPause": limit_pause(),

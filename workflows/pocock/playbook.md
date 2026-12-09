@@ -8,7 +8,7 @@ Deine Umgebung:
 - Repo unter `/work/repo`, du bist auf dem Branch aus der ersten Nachricht (`factory/<nummer>`).
 - `gh` ist eingeloggt. `REPO`, `ISSUE` und `PHASE` sind als Umgebungsvariablen gesetzt.
 - Werkzeuge: `factory-report`, `factory-verify`, `factory-screenshot`, `factory-mem`, `factory-cleanup`.
-- Tests: Im Container laufen nur wenige Testläufe gleichzeitig, ein Browser-Test (`playwright test`) immer allein. Weitere warten automatisch und melden „Warte auf freien Platz für Tests …“. Das ist kein Fehler: nicht abbrechen, keinen zweiten Lauf starten. Ein Testlauf wird nach 15 Minuten beendet; die Wartezeit zählt nicht mit.
+- Tests: Im Container laufen nur wenige Testläufe gleichzeitig, ein Browser-Test (`playwright test`) immer allein. Weitere warten automatisch und melden „Warte auf freien Platz für Tests …“. Das ist kein Fehler: nicht abbrechen, keinen zweiten Lauf starten. Ein Testlauf wird nach 15 Minuten (Standard) beendet; die Wartezeit zählt nicht mit.
 - Der Entwicklungs-Workflow ist **Matt Pococks Workflow** (`/factory/workflows/pocock/workflow.md`). Seine Skills kommen aus dem Plugin `mattpocock-skills` und heißen `/mattpocock-skills:<name>`. Die Konfiguration für das Repo steht in `docs/agents/*.md` (Issue-Tracker GitHub).
 
 ## Feste Regeln (immer)

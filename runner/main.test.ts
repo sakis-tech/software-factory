@@ -4,11 +4,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstatSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, lstatSync, existsSync, readdirSync, utimesSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   parseMemory, mergeMemory,
+  runVerdict, lastCommand, type CpuSample,
   activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, previewPort, e2eEnv, humanCommentsSinceFactory, unreadHumanComments, latestCommentAt, lastFactoryMarker, readJobFile, redact,
   reworksSinceApproval, setFactoryLogin, writeJobFile, skillsGate, skillsUpdateDue, skillsUpdateNext, type Config,
 } from "./main.ts";
@@ -228,11 +229,12 @@ test("factory-verify: grün nur, wenn alle Checks bestehen", () => {
 
 // ---------- Auswertung eines beendeten Laufs (GitHub und Docker simuliert) ----------
 
-import { finish } from "./main.ts";
+import { finish, tick } from "./main.ts";
 
 type Call = { cmd: string[]; stdin: string };
 const calls: Call[] = [];
 let headSha = "abc1234";
+let failing: ((cmd: string[]) => boolean) | null = null; // simuliert: einzelne Aufrufe scheitern
 let githubDown = false; // simuliert: GitHub nicht erreichbar
 let fakeOut: ((cmd: string[]) => string | undefined) | null = null; // eigene Antworten je Test
 (globalThis as any).Bun = {
@@ -240,7 +242,7 @@ let fakeOut: ((cmd: string[]) => string | undefined) | null = null; // eigene An
     const call: Call = { cmd, stdin: "" };
     calls.push(call);
     let out = "";
-    if (githubDown && cmd[0] === "gh") {
+    if ((githubDown && cmd[0] === "gh") || failing?.(cmd)) {
       return { stdout: new Blob([""]).stream(), stderr: new Blob(["error connecting to api.github.com"]).stream(), kill() {}, exited: Promise.resolve(1) };
     }
     if (cmd[0] === "gh" && cmd[1] === "issue" && cmd[2] === "view") out = JSON.stringify(issue([]));
@@ -255,17 +257,24 @@ let fakeOut: ((cmd: string[]) => string | undefined) | null = null; // eigene An
   },
 };
 
-async function finishRun(phase: "check" | "build" | "accept", files: Record<string, string>, exitCode = 0, reason?: string) {
+async function finishRun(phase: "check" | "build" | "accept", files: Record<string, string>, exitCode = 0, stop?: Parameters<typeof finish>[2], o: { state?: any; mode?: string } = {}) {
   const config = cfg();
+  const stateFile = join(config.dataDir, "state", "a__b__7.json");
+  mkdirSync(join(config.dataDir, "state"));
+  if (o.state) writeFileSync(stateFile, JSON.stringify(o.state));
   const dir = join(config.dataDir, "jobs", "a__b__7");
   mkdirSync(dir, { recursive: true });
   for (const [f, content] of Object.entries(files)) writeFileSync(join(dir, f), content);
   calls.length = 0;
-  await finish(config, { name: "sf-a-b-7", repo: "a/b", issue: 7, phase, mode: "new", running: false,
-    startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode }, reason);
+  await finish(config, { name: "sf-a-b-7", repo: "a/b", issue: 7, phase, mode: o.mode ?? "new", running: false,
+    startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode }, stop);
   const metric = JSON.parse(readFileSync(join(config.dataDir, "metrics.jsonl"), "utf8").trim());
   const failedComment = calls.find((x) => x.cmd[1] === "issue" && x.cmd[2] === "comment")?.stdin ?? "";
-  return { metric, failedComment, dir };
+  const state = existsSync(stateFile) ? JSON.parse(readFileSync(stateFile, "utf8")) : {};
+  const label = calls.filter((x) => x.cmd[1] === "issue" && x.cmd[2] === "edit").map((x) => x.cmd[x.cmd.indexOf("--add-label") + 1]).at(-1);
+  const runs = readdirSync(join(config.dataDir, "runs"));
+  const report = JSON.parse(readFileSync(join(config.dataDir, "runs", runs[0]), "utf8"));
+  return { metric, failedComment, dir, state, label, report };
 }
 const result = (extra = {}) => JSON.stringify({ type: "result", result: "fertig", num_turns: 3, ...extra }) + "\n";
 
@@ -288,9 +297,10 @@ test("Bau mit grünen Checks auf dem gepushten Commit geht in die Abnahme", asyn
   assert.equal(r.failedComment, "");
 });
 
-test("Abnahme mit gemeldetem Erfolg, aber CLI-Fehler zählt als Fehlschlag", async () => {
+test("Abnahme mit gemeldetem Erfolg, aber CLI-Fehler zählt nicht als bestanden", async () => {
   const r = await finishRun("accept", { "status.json": '{"status":"review"}', "claude.jsonl": result({ is_error: true }) }, 1);
-  assert.equal(r.metric.status, "failed");
+  assert.equal(r.metric.status, "restarted");
+  assert.equal(r.label, "factory:accepting");
 });
 
 test("Nicht bestandene letzte Abnahme wird nicht als bestanden gezählt", async () => {
@@ -299,7 +309,7 @@ test("Nicht bestandene letzte Abnahme wird nicht als bestanden gezählt", async 
 });
 
 test("Zeitüberschreitung wird als Fehlschlag mit Grund erfasst", async () => {
-  const r = await finishRun("build", { "status.json": '{"status":"working","step":"implementing"}' }, 137, "Zeitlimit von 90 Minuten überschritten.");
+  const r = await finishRun("build", { "status.json": '{"status":"working","step":"implementing"}' }, 137, { cause: "timeout", problem: "Zeitlimit von 90 Minuten überschritten." });
   assert.equal(r.metric.status, "failed");
   assert.ok(r.failedComment.includes("Zeitlimit"));
 });
@@ -311,11 +321,14 @@ test("Fehlerkommentar enthält keine Server-Dateien und keine Tokens", async () 
   const dir = join(config.dataDir, "jobs", "a__b__7");
   mkdirSync(dir, { recursive: true });
   symlinkSync(secret, join(dir, "claude.err"));
+  mkdirSync(join(config.dataDir, "state"));
+  writeFileSync(join(config.dataDir, "state", "a__b__7.json"), JSON.stringify({ restarts: 1 }));
   writeFileSync(join(dir, "claude.jsonl"), result({ result: "Token war sk-ant-oat01-AUCHGEHEIM" }));
   calls.length = 0;
   await finish(config, { name: "x", repo: "a/b", issue: 7, phase: "build", mode: "new", running: false,
     startedAt: "2026-11-11T10:00:00Z", finishedAt: "2026-11-11T10:05:00Z", exitCode: 1 });
   const posted = calls.map((x) => x.stdin).join("\n");
+  assert.match(posted, /ohne gültiges Ergebnis/);
   assert.ok(!posted.includes("GEHEIM"));
 });
 
@@ -336,6 +349,279 @@ test("GitHub kurz nicht erreichbar: Lauf kommt beim Wiederholen trotzdem nur ein
   await finish(config, c); // nächster Durchlauf, GitHub wieder da
   assert.equal(readFileSync(metrics, "utf8").trim().split("\n").length, 1);
   assert.equal(readdirSync(join(config.dataDir, "runs")).length, 1);
+});
+
+// ---------- Hänger und Wiederanlauf ----------
+
+test("runVerdict: Hänger nur bei langer Stille ohne Rechenlast", () => {
+  const M = 60_000, now = 100 * M;
+  // eine Abtastung je Minute, load = Kerne je Minute (älteste zuerst), die letzte Abtastung liegt auf now
+  const samples = (load: number[]): CpuSample[] => {
+    let cpu = 0;
+    return [{ t: now - load.length * M, cpuUsec: 0 }, ...load.map((l, i) => ({ t: now - (load.length - 1 - i) * M, cpuUsec: (cpu += l * 60e6) }))];
+  };
+  const idle = (n: number) => Array(n).fill(0.02), busy = (n: number) => Array(n).fill(1);
+  const judge = (quietMinutes: number, s: CpuSample[], hangMinutes = 20) => runVerdict({ now, quietSince: now - quietMinutes * M, samples: s, hangMinutes });
+  assert.deepEqual(judge(25, samples(idle(25))), { verdict: "haenger", quietMinutes: 25, load: 0.02 });
+  assert.equal(judge(20, samples(idle(20))).verdict, "haenger");
+  assert.equal(judge(60, samples(busy(25))).verdict, "still", "rechnet noch");
+  assert.equal(judge(19, samples(idle(60))).verdict, "still", "zu kurz still");
+  assert.equal(judge(9, samples(idle(60))).verdict, "arbeitet");
+  assert.equal(judge(60, samples(idle(19))).verdict, "still", "noch keine 20 Minuten gemessen (Runner-Neustart)");
+  assert.equal(judge(60, []).verdict, "still", "Messung fehlt");
+  assert.equal(judge(60, samples(idle(30)).slice(0, -1)).verdict, "still", "Messung fehlt gerade");
+  assert.equal(judge(60, samples(idle(30)), 0).verdict, "still", "Schwelle 0 = aus");
+  // Last nur am Anfang des Schweigens: Hänger, sobald das Fenster ruhig ist
+  assert.equal(judge(25, samples([...busy(10), ...idle(15)])).verdict, "still");
+  assert.equal(judge(40, samples([...busy(10), ...idle(30)])).verdict, "haenger");
+  // Lücke in der Messung: ein viel zu langes Fenster zählt nicht
+  assert.equal(judge(70, [{ t: now - 70 * M, cpuUsec: 0 }, { t: now, cpuUsec: 1 }]).verdict, "still");
+});
+
+const working = { "status.json": '{"status":"working","step":"implementing"}' };
+const hang = { cause: "hang" as const, problem: "Der Lauf ist hängen geblieben.", quietMinutes: 23 };
+
+test("Abbruch ohne Ergebnis: der erste startet in jeder Phase neu, ohne Kommentar; der zweite steht auf Fehlgeschlagen", async () => {
+  const stage = { check: "checking", build: "working", accept: "accepting" };
+  for (const phase of ["check", "build", "accept"] as const) {
+    for (const [cause, exitCode, stop, log] of [["hang", 137, hang, ""], ["crash", 1, undefined, ""], ["crash", 0, undefined, result({ is_error: true })], ["no-result", 0, undefined, result()]] as const) {
+      const files = { "status.json": '{"status":"implementing"}', "claude.jsonl": log };
+      const first = await finishRun(phase, files, exitCode, stop, { mode: "change-request" });
+      assert.deepEqual([first.metric.status, first.metric.cause, first.failedComment], ["restarted", cause, ""], `${phase} ${cause}`);
+      assert.equal(first.label, `factory:${stage[phase]}`);
+      assert.deepEqual([first.state.restarts, first.state.restart.phase, first.state.restart.mode, first.state.restart.cause], [1, phase, "change-request", cause]);
+      const second = await finishRun(phase, files, exitCode, stop, { state: { restarts: 1, seenUntil: "x" } });
+      assert.deepEqual([second.metric.status, second.metric.cause, second.label], ["failed", cause, "factory:failed"], `${phase} ${cause}`);
+      assert.match(second.failedComment, /schon einmal selbst neu gestartet/);
+      assert.equal(second.state.restart, undefined);
+    }
+  }
+});
+
+test("Zeitlimit, rote Checks und selbst gemeldetes failed starten nie neu", async () => {
+  const timeout = await finishRun("build", working, 137, { cause: "timeout", problem: "Zeitlimit" });
+  const checks = await finishRun("build", { "status.json": '{"status":"accepting","pr":"https://x/pull/1"}', "claude.jsonl": result() });
+  const failed = await finishRun("build", { "status.json": '{"status":"failed"}', "claude.jsonl": result() });
+  const failedCrash = await finishRun("build", { "status.json": '{"status":"failed"}', "claude.jsonl": result() }, 1);
+  for (const r of [timeout, checks, failed, failedCrash]) {
+    assert.equal(r.metric.status, "failed");
+    assert.equal(r.state.restart, undefined);
+  }
+});
+
+test("Ein gültiges Ergebnis setzt den Neustart-Zähler zurück, eine Pause nicht", async () => {
+  const ok = await finishRun("check", { "status.json": '{"status":"approved"}', "claude.jsonl": result() }, 0, undefined, { state: { restarts: 1, seenUntil: "x" } });
+  assert.deepEqual(ok.state, { seenUntil: "x" });
+  const paused = await finishRun("build", { ...working, "claude.jsonl": rle("rejected", 1796238600) + "\n" }, 1, undefined, { state: { restarts: 1 } });
+  assert.deepEqual([paused.metric.status, paused.state.restarts, paused.label], ["paused", 1, "factory:paused"]);
+  const net = await finishRun("build", { ...working, "claude.jsonl": "" }, 137, { cause: "network", problem: "Netz weg" });
+  assert.deepEqual([net.metric.status, net.state.restarts, net.label], ["paused", undefined, "factory:paused"]);
+});
+
+test("Lauf-Bericht eines Hängers nennt Schritt, letzten Befehl und Dauer der Stille", async () => {
+  const call = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "x" }, { type: "tool_use", name: "Bash", input: { command: "npx playwright test GH_TOKEN=geheim" } }] } });
+  const r = await finishRun("build", { ...working, "claude.jsonl": call + '\n{"type":"user"}\n' }, 137, hang);
+  assert.deepEqual(r.report.hang, { step: "implementing", lastCommand: "Bash: npx playwright test GH_TOKEN=[entfernt]", quietMinutes: 23 });
+  assert.equal(r.report.cause, "hang");
+  assert.equal(lastCommand("kaputt\n"), null);
+});
+
+test("GitHub beim Auswerten weg: Derselbe Abbruch zählt einmal und behält seinen Grund", async () => {
+  for (const [stop, status, cause] of [[hang, "restarted", "hang"], [{ cause: "timeout" as const, problem: "Zeitlimit" }, "failed", "timeout"]] as const) {
+    const config = cfg();
+    mkdirSync(join(config.dataDir, "state"));
+    const base = { name: "sf-a-b-7", repo: "a/b", issue: 7, phase: "build" as const, mode: "rework", running: false, startedAt: "2026-11-11T10:00:00Z" };
+    // Der Runner hält den Grund fest, bevor er den Container beendet
+    writeFileSync(join(config.dataDir, "state", "a__b__7.json"), JSON.stringify({ stopped: { ...stop, run: "sf-a-b-7@2026-11-11T10:00:00Z" } }));
+    githubDown = true;
+    try { await assert.rejects(finish(config, { ...base, finishedAt: "2026-11-11T11:00:00Z", exitCode: 137 }, stop)); } finally { githubDown = false; }
+    await finish(config, { ...base, finishedAt: "2026-11-11T11:00:07Z", exitCode: 137 }); // nächster Durchgang, ohne Grund aufgerufen
+    const metric = JSON.parse(readFileSync(join(config.dataDir, "metrics.jsonl"), "utf8").trim());
+    assert.deepEqual([metric.status, metric.cause], [status, cause]);
+  }
+});
+
+// Nachgebaute Welt für tick(): ein Issue, ein Container, die cgroup als Ordner
+function world(o: { phase?: "check" | "build" | "accept"; mode?: string; label: string; state?: any; config?: Partial<Config>; comments?: any[]; dockerfile?: boolean }) {
+  const config = cfg({ repos: ["a/b"], hangMinutes: 0.001, ...o.config });
+  const job = join(config.dataDir, "jobs", "a__b__7");
+  const cgroup = join(config.dataDir, "cgroup"), dir = join(cgroup, "docker", "abc");
+  for (const d of [job, dir, join(config.dataDir, "state")]) mkdirSync(d, { recursive: true });
+  const w = { config, job, cpu: 0, running: true, exists: true, exitCode: 0, label: o.label, posted: [] as string[], prompt: "", launched: null as null | { phase: string; mode: string },
+    state: () => JSON.parse(readFileSync(join(config.dataDir, "state", "a__b__7.json"), "utf8")),
+    status: () => JSON.parse(readFileSync(join(config.dataDir, "state", "runner-status.json"), "utf8")),
+    metrics: () => readFileSync(join(config.dataDir, "metrics.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)),
+    tick: async () => {
+      process.env.FACTORY_CGROUP_ROOT = cgroup;
+      writeFileSync(join(dir, "cpu.stat"), `usage_usec ${w.cpu}\nuser_usec 1\n`);
+      calls.length = 0; w.launched = null;
+      fakeOut = (cmd) => {
+        const [a, b, c] = cmd;
+        if (a === "docker" && b === "ps") return w.exists && cmd.includes("label=software-factory=1") ? "sf-a-b-7\n" : "";
+        if (a === "docker" && b === "inspect") return JSON.stringify([{ Id: "abc", Config: { Labels: { "sf.repo": "a/b", "sf.issue": "7", "sf.phase": w.phase, "sf.mode": w.mode } },
+          State: { Running: w.running, StartedAt: w.startedAt, FinishedAt: new Date().toISOString(), ExitCode: w.exitCode } }]);
+        if (a === "docker" && b === "kill") { w.running = false; w.exitCode = 137; }
+        if (a === "docker" && b === "rm" && cmd.includes("sf-a-b-7")) w.exists = false;
+        if (a === "docker" && b === "run" && cmd.includes("software-factory=1")) {
+          const label = (k: string) => cmd.find((x) => x.startsWith(`sf.${k}=`))!.split("=")[1];
+          Object.assign(w, { exists: true, running: true, exitCode: 0, phase: label("phase"), mode: label("mode"), startedAt: new Date().toISOString() });
+          w.launched = { phase: w.phase, mode: w.mode };
+          w.prompt = readFileSync(join(job, "prompt.md"), "utf8");
+        }
+        if (a === "gh" && b === "issue" && c === "edit") w.label = cmd[cmd.indexOf("--add-label") + 1];
+        if (a === "gh" && b === "issue" && (c === "list" || c === "view")) {
+          if (cmd.includes("closed")) return "[]";
+          const i = { ...issue(o.comments ?? []), labels: [{ name: w.label }] };
+          return JSON.stringify(c === "list" ? [i] : i);
+        }
+        if (a === "gh" && b === "pr" && c === "list") return cmd.includes("open") ? '[{"number":3,"url":"https://x/pull/3","headRefOid":"s"}]' : "[]";
+        if (a === "gh" && b === "api" && String(c).includes(".factory/Dockerfile")) return o.dockerfile ? '{"sha":"abcdef123456","content":"RlJPTSB4"}' : "";
+        return undefined;
+      };
+      try { await tick(config, { ok: true, dir: "/plugin", ref: "r" }); } finally { fakeOut = null; delete process.env.FACTORY_CGROUP_ROOT; }
+      w.posted.push(...calls.filter((x) => x.cmd[0] === "gh" && x.cmd[2] === "comment").map((x) => x.stdin));
+    },
+    phase: (o.phase ?? "build") as string, mode: o.mode ?? "new", startedAt: new Date(Date.now() - 3600_000).toISOString() };
+  if (o.state) writeFileSync(join(config.dataDir, "state", "a__b__7.json"), JSON.stringify(o.state));
+  writeFileSync(join(job, "claude.jsonl"), "");
+  utimesSync(join(job, "claude.jsonl"), new Date(Date.now() - 1800_000), new Date(Date.now() - 1800_000));
+  return w;
+}
+const pause = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+async function withNetwork(up: (url: string) => boolean, run: () => Promise<void>) {
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: any) => { if (!up(String(url))) throw new Error("weg"); return new Response("", { status: 404 }); }) as any;
+  try { await run(); } finally { globalThis.fetch = real; }
+}
+// launch() übergibt Dateien dem Nutzer des Containers; das darf nur root
+const asRoot = { skip: process.getuid!() !== 0 && "braucht root" };
+
+test("tick: Hänger startet dieselbe Phase mit demselben Auftrag neu, beim zweiten Mal steht das Issue auf Fehlgeschlagen", asRoot, async () => {
+  await withNetwork(() => true, async () => {
+    const w = world({ label: "factory:working", mode: "change-request" });
+    await w.tick();
+    assert.equal(w.launched, null, "erst messen");
+    assert.equal(w.status().runs[0].verdict, "still");
+    await pause(); await w.tick();
+    assert.deepEqual(w.launched, { phase: "build", mode: "change-request" });
+    assert.equal(w.label, "factory:working");
+    assert.match(w.prompt, /Automatischer Neustart: .*hängen geblieben/);
+    assert.deepEqual(w.posted, []);
+    assert.deepEqual([w.metrics()[0].status, w.metrics()[0].cause], ["restarted", "hang"]);
+    assert.deepEqual([w.status().lastRestart.issue, w.status().lastRestart.cause, w.status().runs[0].verdict], [7, "hang", "arbeitet"]);
+    // Der neue Lauf gilt nicht wegen des alten Protokolls als still (gezählt ab Start des Containers)
+    w.config.hangMinutes = 20; await pause(); await w.tick();
+    assert.equal(w.status().runs[0].quietMinutes, 0);
+    w.config.hangMinutes = 0.001; await pause(); await w.tick(); await pause(); await w.tick();
+    assert.equal(w.label, "factory:failed");
+    assert.equal(w.posted.length, 1);
+    assert.equal(w.launched, null);
+  });
+});
+
+test("tick: rechnender Lauf und hangMinutes 0 gelten nie als Hänger; der laufende Lauf bleibt", async () => {
+  const busy = world({ label: "factory:working" });
+  for (let i = 0; i < 3; i++) { await busy.tick(); busy.cpu += 10_000_000; await pause(50); }
+  assert.ok(busy.running);
+  const off = world({ label: "factory:working", config: { hangMinutes: 0 } });
+  for (let i = 0; i < 3; i++) { await off.tick(); await pause(50); }
+  assert.ok(off.running);
+});
+
+test("tick: stiller Lauf bei weggefallenem Netz oder am Limit pausiert, statt als Hänger zu gelten", async () => {
+  for (const gone of ["api.anthropic.com", "api.github.com"]) {
+    await withNetwork((url) => !url.includes(gone), async () => {
+      const w = world({ label: "factory:working" });
+      await w.tick(); await pause(); await w.tick();
+      assert.equal(w.label, "factory:paused", gone);
+      assert.equal(w.status().pause.type, "network");
+      assert.equal(w.state().restarts, undefined);
+    });
+  }
+  await withNetwork(() => { throw new Error("darf nicht gefragt werden"); }, async () => {
+    const w = world({ label: "factory:working" });
+    const file = join(w.job, "claude.jsonl"), old = new Date(Date.now() - 1800_000);
+    writeFileSync(file, rle("rejected", Math.round(Date.now() / 1000) + 3600) + "\n"); utimesSync(file, old, old);
+    await w.tick(); await pause(); await w.tick();
+    assert.equal(w.label, "factory:paused");
+    assert.equal(w.status().pause.type, "five_hour");
+  });
+});
+
+test("tick: verlorener Lauf startet in jeder Phase einmal neu, dann Fehlgeschlagen; die Art des Auftrags bleibt", asRoot, async () => {
+  for (const [phase, label, mode, again] of [["check", "checking", "answer", "answer"], ["build", "working", "rework", "rework"], ["build", "accepting", "change-request", "change-request"], ["accept", "accepting", "new", "new"]] as const) {
+    const w = world({ phase, label: `factory:${label}`, state: { running: { phase, mode } } });
+    w.exists = false;
+    await w.tick();
+    assert.deepEqual(w.launched, { phase, mode: again });
+    assert.match(w.prompt, /ging verloren/);
+    assert.deepEqual([w.metrics()[0].status, w.metrics()[0].cause], ["restarted", "lost"]);
+    w.exists = false;
+    await w.tick();
+    assert.equal(w.label, "factory:failed", phase);
+    assert.equal(w.launched, null);
+    assert.equal(w.posted.filter((p) => p.includes("verloren gegangen")).length, 1);
+  }
+});
+
+test("tick: Job-Image lässt sich nicht bauen → ein neuer Versuch, dann Fehlgeschlagen statt endlos", asRoot, async () => {
+  const w = world({ label: "factory:approved", dockerfile: true });
+  w.exists = false;
+  failing = (cmd) => cmd[0] === "docker" && cmd[1] === "image"; // Basis-Image bzw. Bau nicht verfügbar
+  try { for (let i = 0; i < 3; i++) await w.tick(); } finally { failing = null; }
+  assert.equal(w.label, "factory:failed");
+});
+
+test("tick: zweiter verlorener Lauf bei GitHub-Aussetzer geht nicht still verloren", asRoot, async () => {
+  const w = world({ label: "factory:working", state: { restarts: 1, running: { phase: "build", mode: "new" } } });
+  w.exists = false;
+  failing = (cmd) => cmd[0] === "gh" && cmd[2] === "comment";
+  try { await w.tick(); } finally { failing = null; }
+  w.posted.length = 0;
+  await w.tick();
+  assert.equal(w.label, "factory:failed");
+  assert.equal(w.posted.length, 1);
+  assert.equal(w.metrics().length, 1);
+});
+
+test("Zeitlimit bleibt Fehlgeschlagen, auch wenn die Auswertung nach dem Kommentar noch einmal läuft", async () => {
+  const run = "sf-a-b-7@2026-11-11T10:00:00Z", stop = { cause: "timeout" as const, problem: "Zeitlimit" };
+  const first = await finishRun("build", working, 137, stop, { state: { stopped: { ...stop, run } } });
+  const again = await finishRun("build", working, 137, undefined, { state: first.state });
+  assert.deepEqual([again.metric.status, again.metric.cause], ["failed", "timeout"]);
+});
+
+test("tick: Kommentar auf ein fehlgeschlagenes Issue beginnt den Zähler von vorn", asRoot, async () => {
+  const w = world({ label: "factory:failed", state: { restarts: 1, seenUntil: "2026-01-01T00:00:00Z" },
+    comments: [at("factory-bot", "<!-- software-factory:failed:build -->\nweg", "2026-11-11T10:00:00Z"), at("factory-bot", "nochmal", "2026-11-11T11:00:00Z")] });
+  w.exists = false;
+  setFactoryLogin("factory-bot");
+  await w.tick();
+  assert.deepEqual(w.launched, { phase: "build", mode: "retry" });
+  assert.equal(w.state().restarts, 0);
+});
+
+test("tick: beendeter, noch nicht ausgewerteter Lauf wird nicht überschrieben", asRoot, async () => {
+  const w = world({ label: "factory:working", state: { running: { phase: "build", mode: "new" } } });
+  w.running = false;
+  rmSync(join(w.config.dataDir, "metrics.jsonl"), { force: true });
+  mkdirSync(join(w.config.dataDir, "metrics.jsonl")); // Auswerten scheitert
+  await w.tick();
+  assert.equal(w.launched, null);
+  assert.ok(w.exists);
+});
+
+test("tick: Status-Datei nennt Zeitpunkt, Läufe und Pause; ein Schreibfehler stört nicht", async () => {
+  const w = world({ label: "factory:working", config: { hangMinutes: 20 } });
+  await w.tick();
+  const s = w.status();
+  assert.ok(Date.now() - Date.parse(s.at) < 5000);
+  assert.deepEqual(s.runs, [{ repo: "a/b", issue: 7, phase: "build", verdict: "still", quietMinutes: 30, load: null }]);
+  assert.deepEqual([s.pollSeconds, s.lastRestart, s.pause], [60, null, null]);
+  rmSync(join(w.config.dataDir, "state", "runner-status.json"));
+  mkdirSync(join(w.config.dataDir, "state", "runner-status.json"));
+  await w.tick();
+  assert.ok(w.running);
 });
 
 // ---------- Netzausfall ----------
@@ -867,7 +1153,6 @@ test("skillsGate: Plugin nur aus Anthropics Verzeichnis → zählt als „fehlt�
   assert.match(g.reason, /Anthropics Verzeichnis/);
 });
 
-import { tick } from "./main.ts";
 
 test("Skill-Stand passt nicht: kein neuer Lauf, Kommentar nur einmal je Ursache, laufender Lauf bleibt", async () => {
   setFactoryLogin("factory-bot");
