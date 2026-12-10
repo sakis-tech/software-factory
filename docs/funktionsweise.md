@@ -60,6 +60,10 @@ Werkzeuge im Job-Image:
 
 Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
 
+## Testarten-Regel
+
+Browser-Tests sind langsam, deshalb gibt es eine Regel, welcher Test wofür gedacht ist: im Browser nur echte Nutzerwege (je Weg Erfolgsfall und wichtigster Fehlerfall), gegen die gebaute App ein Test je Verhalten, das sich nur dort zeigt, alles andere ohne Browser. Sie gilt für neue und geänderte Tests und steht in voller Länge in [`workflows/pocock/testarten.md`](../workflows/pocock/testarten.md). Die Zerlegung nennt zu jedem Akzeptanzkriterium die Testart, die Agenten schreiben die Tests danach, und das Code-Review meldet Verstöße. Eine genauere Fassung in `docs/stack.md` des Projekts geht vor.
+
 ## Wenn der Prüflauf rot ist
 
 Hat das Projekt Wiederhol-Befehle eingerichtet (`retest` in `.factory/setup.json`, siehe [Einstellungen](einstellungen.md#projekt-factorysetupjson)), gilt nach einem roten `factory-verify`:

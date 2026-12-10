@@ -22,6 +22,7 @@ Was die Agenten tun sollen, steht in diesen Dateien (alle im Job-Image unter `/f
 - `workflows/pocock/phases/<phase>.md`: das Kapitel der Phase (Prüfung, Bau, Abnahme); ein Lauf bekommt nur sein eigenes
 - `workflows/pocock/steps/*.md`: Zusatz-Anweisungen je Bau-Schritt (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`, Abschluss)
 - `workflows/pocock/helfer.md`: alle Regeln für Teil-Agenten auf einer Seite; jeder Auftrag an einen Teil-Agenten verweist darauf
+- `workflows/pocock/testarten.md`: welcher Test wofür gedacht ist (Testarten-Regel)
 - `stacks/<name>.md`: Regeln je Stack (welche gelten, steht in `docs/stack.md` des Projekts)
 
 Im Projekt gehören `CLAUDE.md`, `CODING_STANDARDS.md` (liest `/mattpocock-skills:code-review`) und `docs/stack.md` dazu.
