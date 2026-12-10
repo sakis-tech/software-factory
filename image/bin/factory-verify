@@ -37,7 +37,18 @@ if ! WRONG=$(jq -r '. as $s |
       if (.value | type) != "string" or (.value | test("\\S") | not) then "retest.\($k) muss ein Befehl (Text) sein."
       elif ($s.checks[$k] | type) != "string" or $s.checks[$k] == "" then "retest.\($k): Unter \"checks\" gibt es keinen Check mit diesem Namen."
       else empty end
-    end' .factory/setup.json 2>&1) || [ -n "$WRONG" ]; then
+    end,
+    if has("flaky") | not then empty
+    elif (.flaky | type) != "object" then "\"flaky\" muss ein Objekt sein ({\"label\": \"bug\", \"askFrom\": 2})."
+    else .flaky |
+      (if has("label") | not then empty
+       elif (.label | type) != "string" or (.label | test("\\S") | not) or (.label | length) > 50 or (.label | contains(",")) then "flaky.label muss der Name eines Labels sein (höchstens 50 Zeichen, kein Komma)."
+       elif (.label | ascii_downcase) == ($own | ascii_downcase) or (.label | test("^factory:"; "i")) then "flaky.label darf kein Label der Factory sein, sonst starten gemeldete Tests von selbst einen Bau."
+       else empty end),
+      (if has("askFrom") | not then empty
+       elif (.askFrom | type) != "number" or .askFrom < 1 or .askFrom != (.askFrom | floor) then "flaky.askFrom muss eine ganze Zahl ab 1 sein."
+       else empty end)
+    end' --arg own "${FACTORY_LABEL:-factory}" .factory/setup.json 2>&1) || [ -n "$WRONG" ]; then
   echo ".factory/setup.json ist ungültig: $WRONG" >&2
   exit 2
 fi
@@ -100,7 +111,7 @@ fi
 # Volle Läufe zählen. Die Grenze gilt nur im Bau und nur, wo es den gezielten Lauf gibt.
 RUNS=$(cat "$WORKDIR/verify-runs" 2>/dev/null); case "$RUNS" in ''|*[!0-9]*) RUNS=0 ;; esac
 if [ "$RETEST_ON" = "true" ] && [ "${PHASE:-build}" = "build" ] && [ "$RUNS" -ge $MAX_FULL_RUNS ]; then
-  echo "Abgelehnt: In diesem Bau-Lauf gab es schon drei volle Läufe, mehr sind nicht erlaubt. Melde factory-report failed \"<was nicht grün wird und warum>\" und beende die Arbeit." >&2
+  echo "Abgelehnt: In diesem Bau-Lauf gab es schon $MAX_FULL_RUNS volle Läufe, mehr sind nicht erlaubt. Melde factory-report failed \"<was nicht grün wird und warum>\" und beende die Arbeit." >&2
   exit 2
 fi
 echo $((RUNS + 1)) > "$WORKDIR/verify-runs"
@@ -111,7 +122,6 @@ SHA=$(git rev-parse HEAD)
 LOGDIR="$WORKDIR/verify-logs"
 rm -rf "$LOGDIR" "$RESULTDIR"; mkdir -p "$LOGDIR"
 RESULTS="[]"; FAILED=0; RED="{}"
-MD="| Check | Befehl | Ergebnis |\n|---|---|---|\n"
 while IFS=$'\t' read -r NAME CMD; do
   [ -z "$NAME" ] && continue
   echo "▶ $NAME: $CMD"
@@ -120,19 +130,68 @@ while IFS=$'\t' read -r NAME CMD; do
   RETEST=$(retest_of "$NAME")
   run_cmd "$CMD" "$LOG" ${RETEST:+"$RESULTDIR/$KEY"}; CODE=$?
   TAIL=$(tail -n 25 "$LOG")
-  if [ $CODE -eq 0 ]; then echo "  ✓ bestanden"; ICON="✅"; else echo "  ✗ fehlgeschlagen (Exit $CODE), volle Ausgabe: $LOG"; printf "%s\n" "$TAIL"; ICON="❌ Exit $CODE"; FAILED=1; fi
+  if [ $CODE -eq 0 ]; then echo "  ✓ bestanden"; else echo "  ✗ fehlgeschlagen (Exit $CODE), volle Ausgabe: $LOG"; printf "%s\n" "$TAIL"; FAILED=1; fi
   if [ $CODE -ne 0 ] && [ -n "$RETEST" ]; then
     # Welche Testdateien waren rot? complete: Alle roten Tests sind bekannt und ihre Dateien eindeutig
     "$TOOLS/factory-junit" "$RESULTDIR/$KEY" > "$RESULTDIR/$KEY.json" || echo '{"red":[]}' > "$RESULTDIR/$KEY.json"
     RED=$(jq --arg n "$NAME" --slurpfile r "$RESULTDIR/$KEY.json" '.[$n] = ($r[0].red | {files: (map(.file // empty) | unique), complete: (length > 0 and all(.file != null))})' <<<"$RED")
   fi
-  MD+="| $NAME | \`$CMD\` | $ICON |\n"
   RESULTS=$(jq --arg n "$NAME" --arg c "$CMD" --argjson e $CODE --arg t "$TAIL" --arg l "$LOG" '. + [{name:$n, cmd:$c, exit:$e, tail:$t, log:$l}]' <<<"$RESULTS")
 done <<< "$CHECKS"
+
+# Wackler: Ist alles Rote wacklig, gilt der Lauf als grün. Reihenfolge und Regeln: docs/funktionsweise.md
+FLAKY="$WORKDIR/verify-flaky.json"; ALONE="$WORKDIR/verify-alone.json" # je eine Liste von Tests
+echo '[]' > "$FLAKY"; echo '[]' > "$ALONE"
+only_flaky() {
+  local names name key log code list="$WORKDIR/verify-files.txt"
+  names=$(jq -r '.[] | select(.exit != 0) | .name' <<<"$RESULTS")
+  # Alles Rote stammt aus Tests mit Wiederhol-Befehl, und jeder rote Test hat eine eindeutige Datei?
+  jq -e --argjson red "$RED" 'all(.[] | select(.exit != 0); $red[.name].complete == true)' <<<"$RESULTS" >/dev/null || return 1
+  # Allein grün? Was im vollen Lauf rot und jetzt grün ist, kommt in die Liste ALONE.
+  while IFS= read -r name; do
+    key=$(safe_name "$name")
+    jq -r --arg n "$name" '.[$n].files[]' <<<"$RED" > "$list"
+    echo "↻ $name: rote Testdateien allein"
+    run_cmd "$(retest_of "$name")" "$LOGDIR/$key.allein.log" "$RESULTDIR/$key.allein" "$list"; code=$?
+    "$TOOLS/factory-junit" "$RESULTDIR/$key.allein" > "$RESULTDIR/$key.allein.json" || return 1
+    jq --arg n "$name" --slurpfile full "$RESULTDIR/$key.json" --slurpfile again "$RESULTDIR/$key.allein.json" \
+      '([$again[0].green[] | {key: "\(.file)\n\(.name)", value: true}] | from_entries) as $ok
+       | . + [$full[0].red[] | select($ok["\(.file)\n\(.name)"]) | {check: $n} + .]' "$ALONE" > "$ALONE.neu" && mv "$ALONE.neu" "$ALONE"
+    [ $code -eq 0 ] || return 1
+    jq -e --arg n "$name" --slurpfile full "$RESULTDIR/$key.json" '(map(select(.check == $n)) | length) == ($full[0].red | length)' "$ALONE" >/dev/null || return 1
+  done <<<"$names"
+  # Alle aus alten Dateien?
+  changed_files > "$list" || return 1
+  jq -e --rawfile c "$list" '($c | split("\n")) as $c | all(.[]; .file as $f | $c | index([$f]) | not)' "$ALONE" >/dev/null || return 1
+  # Jede rote Prüfung noch einmal ganz, auf demselben Commit: grün?
+  while IFS= read -r name; do
+    key=$(safe_name "$name"); log="$LOGDIR/$key.wiederholung.log"
+    echo "↻ $name: noch einmal ganz"
+    run_cmd "$(jq -r --arg n "$name" '.[] | select(.name == $n).cmd' <<<"$RESULTS")" "$log" "$RESULTDIR/$key.wiederholung" || return 1
+    REPEATED=$(jq --arg n "$name" --arg t "$(tail -n 25 "$log")" --arg l "$log" 'map(if .name == $n then . + {exit: 0, tail: $t, log: $l, flaky: true} else . end)' <<<"$REPEATED")
+  done <<<"$names"
+}
+if [ $FAILED -ne 0 ] && [ "$RETEST_ON" = "true" ] && [ "${PHASE:-build}" = "build" ]; then
+  REPEATED="$RESULTS"
+  if only_flaky; then
+    FAILED=0; RED="{}"; RESULTS="$REPEATED"
+    mv "$ALONE" "$FLAKY"; echo '[]' > "$ALONE"
+    echo "Wackler (alte Tests, ohne Code-Änderung wieder grün):"; jq -r '.[] | "  \(.name) (\(.file))"' "$FLAKY"
+  elif jq -e 'length > 0' "$ALONE" >/dev/null; then
+    echo "Diese Tests waren allein grün, gelten aber als echte Fehler:"; jq -r '.[] | "  \(.name) (\(.file))"' "$ALONE"
+  fi
+fi
 printf '%s\n' "$RED" > "$RED_FILE"
 
 jq -n --arg sha "$SHA" --argjson r "$RESULTS" --argjson ok $([ $FAILED -eq 0 ] && echo true || echo false) \
-  '{sha:$sha, ok:$ok, results:$r, at:(now|todate)}' > "$WORKDIR/verify.json"
-printf "**Checks auf Commit \`%s\`**\n\n$MD" "${SHA:0:7}" > "$WORKDIR/verify.md"
+  --slurpfile flaky "$FLAKY" --slurpfile alone "$ALONE" --slurpfile s .factory/setup.json \
+  '{sha:$sha, ok:$ok, results:$r, at:(now|todate), flaky:$flaky[0], aloneGreen:($alone[0] | map(del(.message))),
+    flakyConfig:({label:"bug", askFrom:2} + ($s[0].flaky // {}) | {label, askFrom})}' > "$WORKDIR/verify.json"
+{
+  printf '**Checks auf Commit `%s`**\n\n| Check | Befehl | Ergebnis |\n|---|---|---|\n' "${SHA:0:7}"
+  jq -r '.[] | "| \(.name) | `\(.cmd)` | \(if .flaky then "✅ nach Wiederholung" elif .exit == 0 then "✅" else "❌ Exit \(.exit)" end) |"' <<<"$RESULTS"
+  jq -r 'if length > 0 then "\n⚠️ **Wackler:** Diese alten Tests waren rot und ohne Code-Änderung wieder grün:\n" else empty end,
+    (.[] | "- `\(.name | gsub("[`\n]"; "\u0027"))` (`\(.file)`)")' "$FLAKY"
+} > "$WORKDIR/verify.md"
 echo; [ $FAILED -eq 0 ] && echo "Alle Checks bestanden auf ${SHA:0:7}." || echo "Mindestens ein Check ist fehlgeschlagen."
 exit $FAILED

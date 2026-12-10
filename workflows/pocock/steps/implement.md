@@ -2,7 +2,8 @@
 
 Du läufst unbeaufsichtigt in der Software Factory, auf dem Branch `factory/$ISSUE` mit offenem PR. Was zu tun ist, steht oben im Auftrag (Modus) und in den letzten Kommentaren: Befunde aus der Abnahme, ein Änderungswunsch des Menschen oder ein Hinweis nach einem Fehler.
 
-- Setze genau das um, auf demselben Branch, mit `/mattpocock-skills:tdd` wo sinnvoll und `/mattpocock-skills:code-review` zum Schluss.
+- Steht im Auftrag eine **Rückfrage zu wackligen Tests** und lautet die Antwort „weiter“, gilt nur, was dort steht: Melde `built` und beende die Arbeit. Alles Weitere entfällt, auch der Abschluss.
+- Sonst: Setze genau das um, auf demselben Branch, mit `/mattpocock-skills:tdd` wo sinnvoll und `/mattpocock-skills:code-review` zum Schluss.
 - Ein Befund der Abnahme ist erst behoben, wenn ein Test sein „Erwartet“ so nachstellt, wie die App live zusammengesetzt läuft: mit allen Teilen, die dort mitlaufen, nicht mit einer abgespeckten Test-Umgebung. Weil: Die genannte Ursache ist ein Hinweis, die Abnahme prüft das erwartete Verhalten.
 - Commit und `git push`.
 

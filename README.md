@@ -6,7 +6,7 @@ Eine Software Factory mit Claude Code, die rund um die Uhr auf deinem eigenen Se
 
 1. Du klärst lokal mit Claude Code ein Feature im Interview (`/mattpocock-skills:grill-with-docs`).
 2. In derselben Sitzung legt `/mattpocock-skills:to-spec` die Spec als GitHub Issue mit dem Label `factory` an. Die Spec ist der Vertrag.
-3. Ein Agent auf deinem Server prüft die Spec und schreibt Testszenarien. Ein zweiter Agent entwickelt: Tickets, Umsetzung mit Teil-Agenten, Code-Review, Pflicht-Checks, Pull Request mit Belegen. Ein dritter, unabhängiger Agent nimmt das Ergebnis mit den Testszenarien ab, die der Entwickler nie gesehen hat. Ist etwas unklar, fragt die Factory im Issue nach.
+3. Ein Agent auf deinem Server prüft die Spec und schreibt Testszenarien. Ein zweiter Agent entwickelt: Tickets, Umsetzung mit Teil-Agenten, Code-Review, Pflicht-Checks, Pull Request mit Belegen. Ein dritter, unabhängiger Agent nimmt das Ergebnis mit den Testszenarien ab, die der Entwickler nie gesehen hat. Ist etwas unklar, fragt die Factory im Issue nach. Alte Tests, die nur manchmal rot sind, halten den Bau nicht auf, sondern werden als eigenes Issue gemeldet.
 4. Du prüfst den Pull Request samt Vorschau und mergst. **Gemergt wird immer von dir.**
 
 Bugs gehen auch ohne Spec: Issue mit Label `factory` anlegen und beschreiben, was falsch ist und was du erwartest.

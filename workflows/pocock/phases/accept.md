@@ -14,6 +14,7 @@ Zwischenstände meldest du in dieser Phase nicht. Am Ende meldest du genau einma
 4. Prüfe zusätzlich kurz auf Offensichtliches: Konsolenfehler, kaputte Darstellung auf 375px, Eingaben, die die App zum Absturz bringen.
 5. Schreibe den **Abnahmebericht** in eine Datei: pro Szenario ✅ / ⚠️ / ❌ mit einem Satz Begründung, gefundene Probleme mit Schritten zum Nachstellen, Checks, Screenshots.
    - **Befund oder Hinweis?** Alles, was dieser PR neu einführt oder ändert und was der Nutzer falsch oder irreführend zu sehen bekommt, ist ein **Befund**, auch wenn kein Szenario daran scheitert: falsche oder irreführende Beschriftung, Grammatik und Einzahl/Mehrzahl, doppelte oder widersprüchliche Hinweise, eine Angabe, die die Spec hervorgehoben verlangt und die man (z. B. auf 375px) nicht sieht. Befunde führen zu `rework`.
+   - **Kein Befund** ist ein alter Test, den der Bau als **Wackler** vermerkt hat (Kommentar der Factory im Verlauf, `flaky` in `/work/verify-build.json`). Er ist schon als eigenes Issue gemeldet.
    - **Hinweis** (blockiert nicht) ist nur, was es schon vor diesem PR gab (im Zweifel gegen den Standard-Branch prüfen und das im Bericht sagen), was die Spec ausdrücklich so will, oder eine Geschmacksfrage ohne Bezug zur Spec.
 6. Entscheidung:
    - **Alle Szenarien bestanden (✅ oder ⚠️), keine schweren Probleme, keine Befunde** → `factory-report accepted "<1–2 Sätze>" --pr <url> --body-file <bericht>`

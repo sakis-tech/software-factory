@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-10: `factory-verify` erkennt alte Tests, die nur manchmal rot sind: Sie halten den Bau nicht mehr auf, werden als Issue gemeldet und im Pull Request vermerkt, und ab zwei in einem Bau fragt die Factory nach.
 - 2026-12-10: Nach einem roten Prüflauf prüft `factory-verify --targeted` nur die roten und im Branch geänderten Tests, wenn das Projekt dafür Wiederhol-Befehle einrichtet (`retest`); dort sind höchstens drei volle Läufe je Bau erlaubt.
 - 2026-12-10: Beim Zusammenführen prüft der Merger nur Lint, Typecheck und direkt betroffene Testdateien; die ganze Vitest-Sammlung läuft einmal nach dem letzten Ticket, und jedes Ticket belegt seine Akzeptanzkriterien selbst mit Tests.
 - 2026-12-10: Teil-Agenten wählen ihre Vitest-Dateien gezielt aus, statt mit `vitest related` fast die ganze Test-Sammlung zu starten.

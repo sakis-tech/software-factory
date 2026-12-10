@@ -18,6 +18,9 @@ const decode = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|amp|quot|apos))
 });
 const printable = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 
+/** Kürzt auf ganze Wörter: Ein angeschnittenes Zugangsdatum würde beim Veröffentlichen nicht mehr erkannt und entfernt. */
+const shorten = (s) => (s.length <= MAX_MESSAGE ? s : s.slice(0, MAX_MESSAGE).replace(/\S*$/, "") + "…");
+
 /** Alle Testfälle einer JUnit-Datei. Wirft, wenn das XML unvollständig oder kaputt ist. */
 function parse(xml) {
   const token = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/gy;
@@ -75,13 +78,13 @@ try {
     const t = tests.get(key) ?? { file, name, red: false, green: false, message: "" };
     if (c.problems.length) {
       t.red = true;
-      t.message ||= printable(c.problems.map((p) => (p.text.includes(p.message) ? p.text : `${p.message}\n${p.text}`)).join("\n")).trim().slice(0, MAX_MESSAGE);
+      t.message ||= printable(c.problems.map((p) => (p.text.includes(p.message) ? p.text : `${p.message}\n${p.text}`)).join("\n")).trim();
     } else if (!c.skipped) t.green = true;
     tests.set(key, t);
   }
   const all = [...tests.values()];
   console.log(JSON.stringify({
-    red: all.filter((t) => t.red).map(({ file, name, message }) => ({ file, name, message })),
+    red: all.filter((t) => t.red).map(({ file, name, message }) => ({ file, name, message: shorten(message) })),
     green: all.filter((t) => t.green && !t.red).map(({ file, name }) => ({ file, name })),
   }));
 } catch (e) {

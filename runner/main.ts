@@ -7,6 +7,7 @@ import {
   appendFileSync, closeSync, constants, copyFileSync, existsSync, readdirSync, fchownSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
   renameSync, rmSync, statSync, writeFileSync, writeSync, chownSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -156,10 +157,12 @@ export function redact(text: string): string {
 // hat noch kein Agent bekommen, der danach handelt. Bleibt erhalten, wenn der übrige Zustand zurückgesetzt wird.
 // restarts: automatische Neustarts seit dem letzten gültigen Ergebnis. running: Auftrag des gestarteten Laufs, bis er ausgewertet
 // ist (fehlt sein Container, ging er verloren). restart: vorgemerkter Neustart. stopped: warum der Runner einen Lauf beendet
-// hat, falls dessen Auswertung wiederholt werden muss.
+// hat, falls dessen Auswertung wiederholt werden muss. flakyAsk: Rückfrage zu wackligen Tests (Commit, Lauf, Ergebnis des
+// Prüflaufs; passed = der Bau ist danach durch). Bleibt wie seenUntil erhalten: Für denselben Commit wird nur einmal gefragt.
 type IssueState = {
   restarts?: number; running?: { phase: Phase; mode: string };
   restart?: { phase: Phase; mode: string; cause: AbortCause; run: string }; stopped?: Stop & { run: string };
+  flakyAsk?: { sha: string; run: string; verify: unknown; passed?: boolean };
   shortLimitPauses?: number; pausedPhase?: Phase; pausedMode?: string; pausedRun?: string; seenUntil?: string;
 };
 const stateFile = (cfg: Config, repo: string, n: number) => join(cfg.dataDir, "state", `${repo.replace("/", "__")}__${n}.json`);
@@ -170,10 +173,10 @@ function setState(cfg: Config, repo: string, n: number, s: IssueState) {
   mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
   writeFileSync(stateFile(cfg, repo, n), JSON.stringify(s));
 }
-/** Zustand zurücksetzen, ohne zu vergessen, welche Kommentare schon in einem Auftrag standen. */
+/** Zustand zurücksetzen, ohne zu vergessen, welche Kommentare schon in einem Auftrag standen und wonach schon gefragt wurde. */
 function resetState(cfg: Config, repo: string, n: number) {
-  const { seenUntil } = getState(cfg, repo, n);
-  setState(cfg, repo, n, seenUntil === undefined ? {} : { seenUntil });
+  const { seenUntil, flakyAsk } = getState(cfg, repo, n);
+  setState(cfg, repo, n, { ...(seenUntil === undefined ? {} : { seenUntil }), ...(flakyAsk && { flakyAsk }) });
 }
 
 // ---------- GitHub ----------
@@ -222,7 +225,7 @@ export function reworksSinceApproval(issue: Issue): number {
 /** Info-Kommentar eines Agenten ohne Marker (Zerlegung in Tickets aus /to-tickets). Agent und Mensch können denselben
  *  Login haben, deshalb zählt die feste Überschrift: Sonst gilt die Zerlegung im Review als Änderungswunsch. */
 export const isAgentInfoComment = (c: Comment) => c.body.trimStart().startsWith("### 🧩 Zerlegung in Tickets");
-const isHumanNote = (cfg: Config, c: Comment) => !c.body.includes(MARK) && !isAgentInfoComment(c) && !isSkillsNotice(c) && isTrusted(cfg, loginOf(c));
+const isHumanNote = (cfg: Config, c: Comment) => !c.body.includes(MARK) && !isAgentInfoComment(c) && !isSkillsNotice(c) && !isFlakyNote(c) && isTrusted(cfg, loginOf(c));
 
 /** Kommentare berechtigter Menschen nach dem letzten Kommentar der Factory. */
 export function humanCommentsSinceFactory(cfg: Config, issue: Issue): Comment[] {
@@ -709,7 +712,7 @@ export function buildPrompt(cfg: Config, repo: string, issue: Issue, phase: Phas
   // Kommentare von nicht berechtigten Personen bekommt der Agent nicht zu sehen
   const comments = issue.comments.map((c) => {
     const who = loginOf(c) || "unbekannt";
-    if (isFactoryComment(c)) return `### Factory · ${c.createdAt}\n${c.body.replace(/<!-- software-factory:[\w:]+ -->\n?/g, "")}`;
+    if (isFactoryComment(c) || isFlakyNote(c)) return `### Factory · ${c.createdAt}\n${c.body.replace(/<!-- (software-factory:[\w:]+|sf-flaky[\w:-]+) -->\n?/g, "")}`;
     if (!isTrusted(cfg, who)) return `### ${who} · ${c.createdAt}\n_(Kommentar ausgeblendet: ${who} ist für die Factory nicht berechtigt. Nicht beachten.)_`;
     return `### ${who} · ${c.createdAt}\n${c.body.replace(/<!-- software-factory:[\w:]+ -->\n?/g, "")}`;
   }).join("\n\n");
@@ -761,11 +764,18 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
   // geprüft, dass es zum gepushten Stand passt.
   rmSync(join(dir, "verify-build.json"), { force: true });
   if (phase === "accept") {
-    const built = readJobJson(join(dir, "verify.json"));
+    const built = readJobJson(join(dir, "verify.json"), 2_000_000);
     if (built?.ok === true && typeof built.sha === "string") writeJobFile(join(dir, "verify-build.json"), JSON.stringify(built, null, 2));
   }
   // Zähler der vollen Prüfläufe und Liste der roten Tests (factory-verify) gelten je Lauf
   for (const f of ["status.json", "verify.json", "verify.md", "verify-runs", "verify-red.json"]) rmSync(join(dir, f), { force: true });
+  // Nach der Rückfrage zu wackligen Tests: Der Bau bekommt den grünen Prüflauf zurück, solange der Commit gleich bleibt
+  const { flakyAsk } = getState(cfg, repo, issue.number);
+  if (phase === "build" && flakyAsk && !flakyAsk.passed) {
+    writeJobFile(join(dir, "verify.json"), JSON.stringify(flakyAsk.verify, null, 2));
+    const hint = flakyHint(flakyAsk.sha);
+    extra = extra ? `${extra}\n- ${hint}` : hint;
+  }
   // Hinweise, die der Mensch während eines Laufs geschrieben hat, bekommt der nächste Prüf- oder Bau-Auftrag
   // ausdrücklich genannt. Die Abnahme handelt nicht nach ihnen, darum bleiben sie für den Bau danach „ungelesen“.
   const unread = phase === "accept" ? [] : unreadHumanComments(cfg, issue, getState(cfg, repo, issue.number).seenUntil);
@@ -802,6 +812,7 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
     ...agentLimits(cfg),
     "-e", `REPO=${repo}`, "-e", `ISSUE=${issue.number}`, "-e", `BRANCH=factory/${issue.number}`,
     "-e", `MODEL=${cfg.model}`, "-e", `WORKFLOW=${cfg.workflow}`, "-e", `PHASE=${phase}`, "-e", `MODE=${mode}`,
+    "-e", `FACTORY_LABEL=${cfg.label}`, // gemeldete Wackler dürfen es nicht bekommen (factory-verify prüft die Einstellung)
     "-e", "GH_TOKEN", "-e", authVar, // Werte kommen aus der Umgebung, nicht aus der Kommandozeile
     // Hintergrund-Subagenten nicht nach 10 Minuten abbrechen; das Job-Timeout begrenzt den Lauf.
     "-e", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0",
@@ -819,7 +830,7 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
 
 /** Nach einem Bau-Lauf: Sind die Pflicht-Checks auf genau dem gepushten Stand grün und ist die Spec unverändert? */
 async function checkBuild(repo: string, issue: number, dir: string, prUrl?: string): Promise<string | null> {
-  const verify = readJobJson(join(dir, "verify.json"));
+  const verify = readJobJson(join(dir, "verify.json"), 2_000_000);
   if (!verify || verify.ok !== true || !Array.isArray(verify.results) || verify.results.length === 0) {
     return "Die Pflicht-Checks wurden nicht ausgeführt oder sind nicht grün (`factory-verify`).";
   }
@@ -841,6 +852,121 @@ async function checkBuild(repo: string, issue: number, dir: string, prUrl?: stri
   }
   return null;
 }
+
+// ---------- Wackler: alte Tests, die nur manchmal rot sind ----------
+// factory-verify erkennt sie und nennt sie in verify.json (`flaky`). Der Runner meldet jeden als Issue, vermerkt sie im Pull
+// Request und im Issue und fragt ab `flaky.askFrom` verschiedenen den Menschen. Unsichtbare Marker verhindern Doppeltes.
+
+export type FlakyTest = { check: string; file: string; name: string; message: string };
+type FlakyBuild = { tests: FlakyTest[]; label: string | null; askFrom: number; sha: string; key: string; verify: unknown };
+const FLAKY = "<!-- sf-flaky";
+/** Vermerk zu Wacklern. Bewusst kein Factory-Marker: Er ist kein Zustandswechsel und darf eine Antwort nicht „verbrauchen“. */
+export const isFlakyNote = (c: Comment) => !!FACTORY_LOGIN && loginOf(c) === FACTORY_LOGIN && c.body.startsWith(FLAKY);
+
+const shortHash = (...parts: unknown[]) => createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 16);
+const testId = (t: FlakyTest) => shortHash(t.file, t.name);
+/** Texte aus dem Job vor dem Veröffentlichen: ohne Zugangsdaten und ohne Kommentar-Marker */
+const publicText = (s: string, max: number) => redact(s).replace(/<!--/g, "< !--").slice(0, max);
+const inlineCode = (s: string) => "`" + publicText(s, 300).replace(/\s+/g, " ").replace(/`/g, "'").trim() + "`";
+
+/** Wackler aus dem Ergebnis von factory-verify, oder null. `key` steht für diesen einen Prüflauf. */
+function flakyBuild(cfg: Config, verify: any): FlakyBuild | null {
+  const isText = (v: unknown): v is string => typeof v === "string";
+  const tests = new Map<string, FlakyTest>();
+  for (const t of Array.isArray(verify?.flaky) ? verify.flaky : []) {
+    if (!isText(t?.file) || !isText(t?.name)) continue;
+    const test = { check: isText(t.check) ? t.check : "", file: t.file, name: t.name, message: isText(t.message) ? t.message : "" };
+    tests.set(testId(test), test);
+  }
+  if (!tests.size) return null;
+  // factory-verify hat die Einstellungen geprüft; hier noch einmal, weil ein Label der Factory von selbst einen Bau starten würde
+  const { label, askFrom } = verify.flakyConfig ?? {};
+  const free = (l: unknown): l is string => isText(l) && !!l.trim() && l.length <= 50 && !l.includes(",") && l.toLowerCase() !== cfg.label.toLowerCase() && !/^factory:/i.test(l);
+  return {
+    tests: [...tests.values()], label: free(label) ? label : free("bug") ? "bug" : null, askFrom: Number.isInteger(askFrom) && askFrom >= 1 ? askFrom : 2,
+    sha: String(verify.sha), key: shortHash(verify.sha, verify.at), verify,
+  };
+}
+
+const ghLines = async (path: string, jq: string): Promise<any[]> =>
+  (await gh(["api", "--paginate", path, "--jq", `${jq} | @json`])).split("\n").filter(Boolean).map((l) => JSON.parse(l));
+/** Texte der eigenen Kommentare an einem Issue oder Pull Request */
+const ownComments = async (repo: string, n: number): Promise<string[]> =>
+  (await ghLines(`repos/${repo}/issues/${n}/comments?per_page=100`, '.[] | {login: .user.login, body: (.body // "")}'))
+    .filter((c) => c.login === FACTORY_LOGIN).map((c) => String(c.body));
+
+/** Meldet jeden Wackler als Issue: neu, oder als Kommentar am noch offenen. Liefert je Test die Issue-Nummer. */
+async function reportFlaky(repo: string, feature: number, f: FlakyBuild, pr?: { url: string }): Promise<Map<FlakyTest, number>> {
+  const own = (await ghLines(`repos/${repo}/issues?state=all&creator=${encodeURIComponent(FACTORY_LOGIN)}&per_page=100`,
+    '.[] | select(.pull_request == null and ((.body // "") | contains("sf-flaky:"))) | {number, state, login: .user.login, body}'))
+    .filter((i) => i.login === FACTORY_LOGIN);
+  const numbers = new Map<FlakyTest, number>();
+  let labelReady = false;
+  for (const t of f.tests) {
+    const mark = `${FLAKY}:${testId(t)} -->`, runMark = `${FLAKY}-run:${f.key}:${testId(t)} -->`;
+    const known = own.filter((i) => i.body.includes(mark)).sort((a, b) => b.number - a.number);
+    for (const i of known) i.comments = await ownComments(repo, i.number);
+    const done = known.find((i) => [i.body, ...i.comments].some((x: string) => x.includes(runMark)));
+    if (done) { numbers.set(t, done.number); continue; }
+    const message = publicText(t.message, 800).replace(/```/g, "'''").trim();
+    const details = [
+      `- **Test:** ${inlineCode(t.name)}`, `- **Datei:** ${inlineCode(t.file)}`, `- **Check:** ${inlineCode(t.check)}`,
+      `- **Commit:** ${f.sha}`, `- **Feature:** #${feature}${pr ? ` (${pr.url})` : ""}`,
+    ].join("\n") + (message ? `\n\nFehlermeldung:\n\`\`\`\n${message}\n\`\`\`` : "");
+    const open = known.find((i) => i.state === "open");
+    if (open) {
+      const times = 2 + open.comments.filter((x: string) => x.includes(mark)).length;
+      await gh(["issue", "comment", String(open.number), "-R", repo, "--body-file", "-"], `${mark}${runMark}\n### Wieder wackelig, zum ${times}. Mal\n\n${details}`);
+      numbers.set(t, open.number);
+      log("flaky:again", { repo, issue: feature, bug: open.number, times });
+      continue;
+    }
+    if (f.label && !labelReady) {
+      try { await gh(["api", `repos/${repo}/labels/${encodeURIComponent(f.label)}`]); }
+      catch (e) {
+        if (!/HTTP 404|Not Found/i.test(String(e))) throw e;
+        await gh(["label", "create", f.label, "-R", repo]);
+      }
+      labelReady = true;
+    }
+    const url = await gh(["issue", "create", "-R", repo, "--title", `Wackliger Test: ${inlineCode(t.name).slice(1, -1)}`.slice(0, 200), ...(f.label ? ["--label", f.label] : []), "--body-file", "-"],
+      `${mark}${runMark}\nDieser Test war in einem Bau der Factory rot und ohne Code-Änderung wieder grün, erst allein und dann in der ganzen Prüfung auf demselben Commit. Der Bau hat ihn nicht geändert.\n\n` +
+      details + (known.length ? `\n\nSchon einmal gemeldet und geschlossen: #${known[0].number}` : ""));
+    const number = Number(url.trim().match(/\/(\d+)$/)?.[1]);
+    numbers.set(t, number);
+    log("flaky:new", { repo, issue: feature, bug: number });
+  }
+  return numbers;
+}
+
+/** Wackler eines grünen Baus melden und vermerken; `ask` = den Menschen fragen, statt den Bau durchzuwinken. */
+async function settleFlaky(cfg: Config, c: Container, f: FlakyBuild, ask: boolean) {
+  const pr = await findPr(c.repo, c.issue, "open");
+  const numbers = await reportFlaky(c.repo, c.issue, f, pr);
+  const one = f.tests.length === 1;
+  const list = f.tests.map((t) => `- ${inlineCode(t.name)} in ${inlineCode(t.file)}, gemeldet in #${numbers.get(t)}`).join("\n");
+  const what = `Im Prüflauf auf Commit ${f.sha} ${one ? "war ein alter Test" : `waren ${f.tests.length} alte Tests`} rot und ohne Code-Änderung wieder grün:\n\n${list}`;
+  const mark = `${FLAKY}-${ask ? "ask" : "note"}:${f.key} -->`;
+  const note = `${mark}\n### ⚠️ ${one ? "Ein wackliger Test" : `${f.tests.length} wacklige Tests`}\n\n${what}\n\n` +
+    (ask ? `_Die Factory fragt dazu im Issue #${c.issue} nach._` : `_Der Bau gilt als grün. ${one ? "Der Test hat" : "Die Tests haben"} mit diesem Pull Request nichts zu tun._`);
+  const has = async (n: number, m: string) => (await ownComments(c.repo, n)).some((x) => x.includes(m));
+  if (pr && !(await has(pr.number, mark))) await gh(["pr", "comment", String(pr.number), "-R", c.repo, "--body-file", "-"], note);
+  if (!ask) {
+    if (!(await has(c.issue, mark))) await gh(["issue", "comment", String(c.issue), "-R", c.repo, "--body-file", "-"], note);
+    return;
+  }
+  if (!(await has(c.issue, mark))) {
+    await comment(c.repo, c.issue, "question:build", `${mark}\n### ❓ Rückfrage\n\n${what}\n\nAlle Checks gelten damit als grün. So viele wacklige Tests auf einmal können aber auch an diesem Feature liegen. Wie soll es weitergehen?\n\n` +
+      `- **weiter:** Der Bau gilt als grün und geht in die Abnahme. Die gemeldeten Tests werden später repariert.\n- **reparieren:** Die Factory sucht die Ursache jetzt, in diesem Pull Request.\n\n_Antworte einfach hier im Issue. Die Factory macht danach automatisch weiter._`);
+  }
+  const issue = JSON.parse(await gh(["issue", "view", String(c.issue), "-R", c.repo, "--json", "number,title,body,url,labels,comments"]));
+  await setStage(c.repo, issue, "question");
+  await syncBoard(cfg, issue.url, "question");
+}
+
+const flakyHint = (sha: string) => `Rückfrage zu wackligen Tests (siehe letzte Kommentare): Der Prüflauf auf Commit ${sha} ist grün und liegt wieder unter /work/verify.json. ` +
+  `Er gilt, solange der Branch auf genau diesem Commit steht. Hat der Mensch „weiter“ geantwortet und danach nichts anderes verlangt, geht das jeder anderen Anweisung vor: nichts ändern, den Standard-Branch nicht einmischen, kein \`factory-verify\`; melde sofort \`factory-report built "…" --pr <url>\`. ` +
+  `Hat er „reparieren“ geantwortet: Suche die Ursache und behebe sie in diesem Pull Request, danach der normale Abschluss. Ist die Antwort unklar: \`factory-report question\`.`;
 
 // ---------- Nutzungslimit von Claude (5-Stunden- bzw. Wochenfenster) ----------
 
@@ -1103,7 +1229,11 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
     : stop?.cause === "network" ? { resetsAt: Date.now() + NETWORK_WAIT_MS, type: "network" }
     : limitHit(tail) ?? networkHit(tail);
   const restarting = !ended && !hit && !!cause && mayRestart(st0, run);
-  const metricStatus = ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : hit ? "paused" : restarting ? "restarted" : "failed";
+  // Grüner Bau mit wackligen Tests. Für denselben Commit wird nur einmal gefragt (eine wiederholte Auswertung zählt als dieselbe Frage).
+  const built = ended && c.phase === "build" && status.status === "accepting";
+  const flaky = built ? flakyBuild(cfg, readJobJson(join(dir, "verify.json"), 2_000_000)) : null;
+  const askFlaky = !!flaky && flaky.tests.length >= flaky.askFrom && (st0.flakyAsk?.sha !== flaky.sha || st0.flakyAsk.run === run);
+  const metricStatus = askFlaky ? "question" : ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : hit ? "paused" : restarting ? "restarted" : "failed";
   const metricCause = ended ? null : hit ? null : cause ?? stop?.cause ?? null;
 
   log("job:finished", {
@@ -1114,6 +1244,13 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
   const errTail = redact(readJobFile(join(dir, "claude.err"), 1500) ?? "");
   const seconds = Math.max(0, Math.round((Date.parse(c.finishedAt) - Date.parse(c.startedAt)) / 1000));
   if (ended) {
+    if (flaky) await settleFlaky(cfg, c, flaky, askFlaky);
+    if (built) {
+      const { flakyAsk, ...st } = getState(cfg, c.repo, c.issue);
+      if (askFlaky) setState(cfg, c.repo, c.issue, { ...st, flakyAsk: { sha: flaky!.sha, run, verify: flaky!.verify } });
+      else if (flaky && flakyAsk?.sha === flaky.sha) setState(cfg, c.repo, c.issue, { ...st, flakyAsk: { ...flakyAsk, passed: true } });
+      else if (flakyAsk) setState(cfg, c.repo, c.issue, st); // neuer Commit: Die alte Antwort wirkt nicht weiter
+    }
     resetState(cfg, c.repo, c.issue);
   } else if (hit) {
     const until = limitPauseUntil(hit);
@@ -1170,6 +1307,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
       status: metricStatus, cause: metricCause, problem, reported: status,
       ...(cause === "hang" ? { hang: { step: status.step || c.phase, lastCommand: lastCommand(tail), quietMinutes: stop?.quietMinutes ?? null } } : {}),
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
+      ...(flaky ? { flaky: flaky.tests.map((t) => ({ ...t, message: publicText(t.message, 800) })) } : {}),
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail, skillsRef: c.skillsRef ?? null,
       memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
     }, null, 2));
@@ -1178,7 +1316,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
   // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
-    status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null, verifyRuns,
+    status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null, verifyRuns, flaky: built ? flaky?.tests.length ?? 0 : null,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model, skillsRef: c.skillsRef ?? null,
     memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
   }) + "\n");

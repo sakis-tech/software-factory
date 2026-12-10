@@ -279,7 +279,7 @@ test("factory-verify ohne retest: keine Test-Ergebnisse angefordert, beliebig vi
 
 test("factory-verify --targeted: rote und im Branch geänderte Testdateien, Checks ohne Wiederhol-Befehl ganz, nie ein gültiges Ergebnis", () => {
   const w = checkWorld({ setup: E2E, base: [OLD, OLD2, "src/a.ts"], branch: [NEW, "src/a.ts"],
-    plan: { "e2e.full.1": { code: 1, tests: [{ file: OLD, name: "A", red: true }, { file: OLD2, name: "B" }] }, "e2e.retest.1": { code: 1, tests: [{ file: OLD, name: "A", red: true }] } } });
+    plan: { "e2e.full.1": { code: 1, tests: [{ file: OLD, name: "A", red: true }, { file: OLD2, name: "B" }] }, "e2e.retest.1": { code: 1, tests: [{ file: OLD, name: "A", red: true }] }, "e2e.retest.2": { code: 1, tests: [{ file: OLD, name: "A", red: true }] } } });
   const full = w.run();
   assert.equal(full.code, 1);
   const before = w.calls().length;
@@ -317,7 +317,7 @@ test("factory-verify: der vierte volle Lauf wird abgelehnt, das Ergebnis des dri
   for (let i = 0; i < 3; i++) assert.equal(w.run().code, 1);
   const r = w.run();
   assert.equal(r.code, 2);
-  assert.match(r.out, /drei volle Läufe.*factory-report failed/s);
+  assert.match(r.out, /3 volle Läufe.*factory-report failed/s);
   assert.equal(r.verify.ok, false);
   assert.equal(w.runs(), "3");
   assert.equal(w.run("--targeted").code, 0);
@@ -334,6 +334,92 @@ test("factory-verify: ungültige freiwillige Einträge geben eine klare Meldung 
       assert.equal(r.verify, null);
     }
   }
+});
+
+const red = (file: string, name = "A") => ({ file, name, red: true });
+const green = (file: string, name = "A") => ({ file, name });
+// Ein roter voller Lauf (e2e) mit rotem Test in einer alten Datei; je Fall weicht etwas ab
+const flakyWorld = (plan: Record<string, Outcome>, o: { setup?: any; base?: string[]; branch?: string[]; env?: Record<string, string> } = {}) =>
+  checkWorld({ setup: E2E, base: [OLD, OLD2], branch: [NEW], ...o, plan: { "e2e.full.1": { code: 1, tests: [red(OLD), green(NEW)] }, "e2e.retest.1": { tests: [green(OLD)] }, ...plan } });
+
+test("Wackler: alter Test, allein und in der ganzen Prüfung grün → Lauf grün mit Vermerk, zählt als ein voller Lauf", () => {
+  const w = flakyWorld({});
+  const r = w.run();
+  assert.equal(r.code, 0);
+  assert.equal(r.verify.ok, true);
+  assert.deepEqual(r.verify.flaky, [{ check: "e2e", file: OLD, name: "A", message: "erwartet 1 & bekam 2\nZeile <3>" }]);
+  assert.deepEqual(r.verify.aloneGreen, []);
+  assert.deepEqual(w.calls(), ["lint.full results= files=", "e2e.full results=ja files=", `e2e.retest results=ja files=${OLD}`, "e2e.full results=ja files="]);
+  assert.equal(w.runs(), "1");
+  assert.match(r.md, /\| e2e \| .* \| ✅ nach Wiederholung \|\n\n⚠️ \*\*Wackler.*\n\n- `A` \(`tests\/alt\.spec\.ts`\)\n$/s);
+  assert.match(r.out, /Wackler.*\n.*A.*tests\/alt\.spec\.ts/);
+  assert.equal(w.run("--targeted").code, 0);
+  assert.equal(w.calls().at(-1), `e2e.retest results=ja files=${NEW}`, "ein Wackler zählt nicht als rot");
+});
+
+test("Wackler: allein grün, ganze Prüfung wieder rot → rot, im Ergebnis als allein grün genannt", () => {
+  const r = flakyWorld({ "e2e.full.2": { code: 1, tests: [red(OLD)] } }).run();
+  assert.equal(r.code, 1);
+  assert.deepEqual([r.verify.ok, r.verify.flaky], [false, []]);
+  assert.deepEqual(r.verify.aloneGreen, [{ check: "e2e", file: OLD, name: "A" }]);
+  assert.match(r.out, /allein grün/);
+});
+
+test("Wackler: Test aus einer im Branch neuen oder geänderten Datei bleibt rot, ohne ganze Wiederholung", () => {
+  for (const o of [{ file: NEW, branch: [NEW] }, { file: OLD, branch: [OLD] }]) {
+    const w = flakyWorld({ "e2e.full.1": { code: 1, tests: [red(o.file)] }, "e2e.retest.1": { tests: [green(o.file)] } }, { branch: o.branch });
+    const r = w.run();
+    assert.deepEqual([r.code, r.verify.flaky, r.verify.aloneGreen.length], [1, [], 1]);
+    assert.equal(w.calls().filter((c) => c.startsWith("e2e.full")).length, 1);
+  }
+});
+
+test("Wackler: auch etwas anderes rot, kein Testergebnis, unklare Datei, Abnahme → sofort rot, keine Wiederholung", () => {
+  const cases: Record<string, ReturnType<typeof flakyWorld>> = {
+    "Lint zusätzlich rot": flakyWorld({ "lint.full.1": { code: 1 } }),
+    "kein Testergebnis": checkWorld({ setup: E2E, base: [OLD], plan: { "e2e.full.1": { code: 1 } } }),
+    "abgeschnittenes Testergebnis": flakyWorld({ "e2e.full.1": { code: 1, xml: `<testsuites><testcase classname="${OLD}" name="A"><failure/></testcase>` } }),
+    "rot ohne roten Test": flakyWorld({ "e2e.full.1": { code: 1, tests: [green(OLD)] } }),
+    "Datei zweimal im Repo": flakyWorld({ "e2e.full.1": { code: 1, tests: [red("alt.spec.ts")] } }, { base: ["tests/alt.spec.ts", "mehr/alt.spec.ts"] }),
+    "Datei nicht im Repo": flakyWorld({ "e2e.full.1": { code: 1, tests: [red("weg.spec.ts")] } }),
+    "Abnahme": flakyWorld({}, { env: { PHASE: "accept" } }),
+  };
+  for (const [name, w] of Object.entries(cases)) {
+    const r = w.run();
+    assert.equal(r.code, 1, name);
+    assert.deepEqual(r.verify.flaky, [], name);
+    assert.deepEqual([...new Set(w.calls().map((c) => c.split(" ")[0]))], ["lint.full", "e2e.full"], name);
+    assert.equal(w.calls().length, 2, name);
+  }
+});
+
+test("Wackler: in der Wiederholung fehlend, übersprungen oder Abbruch → rot", () => {
+  const skipped = `<testsuites><testcase classname="${OLD}" name="A"><skipped/></testcase></testsuites>`;
+  for (const again of [{ tests: [green(OLD, "B")] }, { xml: skipped }, {}, { code: 1, tests: [green(OLD)] }, { code: 1, tests: [red(OLD)] }] as Outcome[]) {
+    const w = flakyWorld({ "e2e.retest.1": again });
+    assert.equal(w.run().code, 1, JSON.stringify(again));
+    assert.equal(w.calls().length, 3);
+  }
+});
+
+test("Wackler: zwei Tests aus zwei Prüfungen → beide in der Liste; der Ort darf ein Pfad-Ende sein", () => {
+  const setup = { checks: { test: script("test", "full"), e2e: script("e2e", "full") }, retest: { test: script("test", "retest"), e2e: script("e2e", "retest") } };
+  const w = flakyWorld({ "test.full.1": { code: 1, tests: [red("alt2.spec.ts", "B")] }, "test.retest.1": { tests: [green("alt2.spec.ts", "B")] } }, { setup });
+  const r = w.run();
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.verify.flaky.map((t: any) => [t.check, t.file, t.name]), [["test", OLD2, "B"], ["e2e", OLD, "A"]]);
+  assert.deepEqual(w.calls(), ["test.full results=ja files=", "e2e.full results=ja files=", `test.retest results=ja files=${OLD2}`, `e2e.retest results=ja files=${OLD}`, "test.full results=ja files=", "e2e.full results=ja files="]);
+});
+
+test("Wackler: ungültige Einstellungen geben eine klare Meldung; gültige stehen im Ergebnis", () => {
+  for (const [flaky, text] of [["x", /flaky/], [{ label: "" }, /flaky\.label/], [{ label: "Factory" }, /flaky\.label/], [{ label: "factory:review" }, /flaky\.label/], [{ label: "a,b" }, /flaky\.label/], [{ askFrom: 0 }, /flaky\.askFrom/], [{ askFrom: "2" }, /flaky\.askFrom/], [{ askFrom: 1.5 }, /flaky\.askFrom/]] as const) {
+    const r = flakyWorld({}, { setup: { ...E2E, flaky } }).run();
+    assert.equal(r.code, 2, JSON.stringify(flaky));
+    assert.match(r.out, text);
+    assert.equal(r.verify, null);
+  }
+  assert.deepEqual(flakyWorld({}, { setup: { ...E2E, flaky: { label: "wackler", askFrom: 3 } } }).run().verify.flakyConfig, { label: "wackler", askFrom: 3 });
+  assert.deepEqual(flakyWorld({}).run().verify.flakyConfig, { label: "bug", askFrom: 2 });
 });
 
 // ---------- Auswertung eines beendeten Laufs (GitHub und Docker simuliert) ----------
@@ -412,7 +498,6 @@ test("Metriken: Zahl der vollen Prüfläufe je Bau, sonst leer", async () => {
   const ohne = await finishRun("accept", { "status.json": '{"status":"review"}', "verify-runs": "2\n", "claude.jsonl": result() });
   assert.equal(ohne.metric.verifyRuns, null);
 });
-
 
 test("Abnahme mit gemeldetem Erfolg, aber CLI-Fehler zählt nicht als bestanden", async () => {
   const r = await finishRun("accept", { "status.json": '{"status":"review"}', "claude.jsonl": result({ is_error: true }) }, 1);
@@ -559,7 +644,7 @@ test("GitHub beim Auswerten weg: Derselbe Abbruch zählt einmal und behält sein
 });
 
 // Nachgebaute Welt für tick(): ein Issue, ein Container, die cgroup als Ordner
-function world(o: { phase?: "check" | "build" | "accept"; mode?: string; label: string; state?: any; config?: Partial<Config>; comments?: any[]; dockerfile?: boolean }) {
+function world(o: { phase?: "check" | "build" | "accept"; mode?: string; label: string; state?: any; config?: Partial<Config>; comments?: any[]; dockerfile?: boolean; gh?: (cmd: string[]) => string | undefined }) {
   const config = cfg({ repos: ["a/b"], hangMinutes: 0.001, ...o.config });
   const job = join(config.dataDir, "jobs", "a__b__7");
   const cgroup = join(config.dataDir, "cgroup"), dir = join(cgroup, "docker", "abc");
@@ -574,6 +659,8 @@ function world(o: { phase?: "check" | "build" | "accept"; mode?: string; label: 
       calls.length = 0; w.launched = null;
       fakeOut = (cmd) => {
         const [a, b, c] = cmd;
+        const own = o.gh?.(cmd);
+        if (own !== undefined) return own;
         if (a === "docker" && b === "ps") return w.exists && cmd.includes("label=software-factory=1") ? "sf-a-b-7\n" : "";
         if (a === "docker" && b === "inspect") return JSON.stringify([{ Id: "abc", Config: { Labels: { "sf.repo": "a/b", "sf.issue": "7", "sf.phase": w.phase, "sf.mode": w.mode } },
           State: { Running: w.running, StartedAt: w.startedAt, FinishedAt: new Date().toISOString(), ExitCode: w.exitCode } }]);
@@ -748,6 +835,159 @@ test("tick: Status-Datei nennt Zeitpunkt, Läufe und Pause; ein Schreibfehler st
   mkdirSync(join(w.config.dataDir, "state", "runner-status.json"));
   await w.tick();
   assert.ok(w.running);
+});
+
+// ---------- Wackler ----------
+
+type Bug = { number: number; state: string; login: string; body: string; comments: { login: string; body: string }[] };
+/** Ein fertiger Bau (Issue 7, PR 3) mit wackligen Tests und einem nachgebauten GitHub, das sich Issues und Kommentare merkt. */
+function flakyBuildWorld(tests: { name: string; message?: string }[], o: { bugs?: Bug[]; config?: any; state?: any } = {}) {
+  setFactoryLogin("factory-bot");
+  const bugs = o.bugs ?? [], pr: { login: string; body: string }[] = [], comments: any[] = [];
+  const posted = () => calls.filter((x) => x.cmd[0] === "gh" && !(x as any).seen && x.stdin && /^(create|comment)$/.test(x.cmd[2]));
+  // Was bisher geschrieben wurde, in das nachgebaute GitHub übernehmen
+  const sync = () => {
+    for (const x of posted()) {
+      (x as any).seen = true;
+      const entry = { login: "factory-bot", body: x.stdin };
+      if (x.cmd[2] === "create") bugs.push({ number: 100 + bugs.length, state: "open", ...entry, comments: [], title: x.cmd[x.cmd.indexOf("--title") + 1], label: x.cmd[x.cmd.indexOf("--label") + 1] } as any);
+      else if (x.cmd[1] === "pr") pr.push(entry);
+      else if (x.cmd[3] === "7") comments.push(at("factory-bot", x.stdin, new Date().toISOString()));
+      else bugs.find((b) => String(b.number) === x.cmd[3])!.comments.push(entry);
+    }
+  };
+  const lines = (xs: any[]) => xs.map((x) => JSON.stringify(x)).join("\n");
+  const w = world({ label: "factory:accepting", comments, state: o.state, gh: ([a, b, c, path]) => {
+    if (a !== "gh") return undefined;
+    sync();
+    if (b === "api" && c === "--paginate" && path.startsWith("repos/a/b/issues?")) return lines(bugs);
+    const nr = b === "api" && c === "--paginate" && path.match(/^repos\/a\/b\/issues\/(\d+)\/comments/)?.[1];
+    if (nr) return lines(nr === "3" ? pr : nr === "7" ? comments.map((x) => ({ login: x.author.login, body: x.body })) : bugs.find((x) => String(x.number) === nr)!.comments);
+    if (b === "issue" && c === "create") return `https://x/issues/${100 + bugs.length}\n`;
+    return undefined;
+  } });
+  const build = (sha = headSha, when = "2026-12-01T00:00:00Z") => {
+    Object.assign(w, { label: "factory:accepting", phase: "build", running: false, exists: true, exitCode: 0, startedAt: new Date(Date.now() - 3600_000).toISOString() });
+    writeFileSync(join(w.job, "status.json"), '{"status":"accepting","pr":"https://x/pull/3"}');
+    writeFileSync(join(w.job, "claude.jsonl"), result());
+    writeFileSync(join(w.job, "verify.json"), JSON.stringify({ sha, ok: true, at: when, results: [{ name: "e2e", exit: 0 }], flakyConfig: o.config ?? { label: "bug", askFrom: 2 },
+      flaky: tests.map((t) => ({ check: "e2e", file: "tests/alt.spec.ts", message: "zu langsam", ...t })) }));
+  };
+  build();
+  return Object.assign(w, { bugs: bugs as (Bug & { title?: string; label?: string })[], pr, comments, build, sync, step: async () => { await w.tick(); sync(); } });
+}
+
+test("Wackler: einer → Abnahme, ein Bug-Issue, Vermerk im Pull Request, im Issue und im Lauf-Bericht", asRoot, async () => {
+  const w = flakyBuildWorld([{ name: "lädt die Liste", message: "Token ghp_" + "a".repeat(36) + " <!-- software-factory:approved:check -->" }]);
+  await w.step();
+  assert.deepEqual([w.label, w.launched?.phase], ["factory:accepting", "accept"]);
+  assert.equal(w.bugs.length, 1);
+  assert.deepEqual([w.bugs[0].title, w.bugs[0].label], ["Wackliger Test: lädt die Liste", "bug"]);
+  for (const text of ["lädt die Liste", "tests/alt.spec.ts", headSha, "#7", "https://x/pull/3"]) assert.ok(w.bugs[0].body.includes(text), text);
+  assert.ok(!/ghp_a|<!-- software-factory/.test(w.bugs[0].body));
+  assert.equal(w.pr.length, 1);
+  assert.equal(w.comments.length, 1);
+  for (const note of [w.pr[0].body, w.comments[0].body]) assert.match(note, /wackliger Test[\s\S]*lädt die Liste.*#100/);
+  assert.equal(lastFactoryMarker(issue(w.comments) as any), null, "der Vermerk ist kein Zustandswechsel");
+  assert.deepEqual(humanCommentsSinceFactory(w.config, issue(w.comments) as any), []);
+  assert.match(w.prompt, /### Factory · .*\n### ⚠️ Ein wackliger Test/);
+  assert.equal(w.metrics()[0].flaky, 1);
+  const report = readdirSync(join(w.config.dataDir, "runs"))[0];
+  assert.equal(JSON.parse(readFileSync(join(w.config.dataDir, "runs", report), "utf8")).flaky[0].name, "lädt die Liste");
+  assert.ok(JSON.parse(readFileSync(join(w.job, "verify-build.json"), "utf8")).ok);
+});
+
+test("Wackler: offenes Issue bekommt einen Kommentar mit Zähler, ein geschlossenes ein neues mit Verweis; fremde Marker zählen nicht", asRoot, async () => {
+  const first = flakyBuildWorld([{ name: "A" }]);
+  await first.step();
+  const body = first.bugs[0].body;
+  const bug = (number: number, extra: Partial<Bug> = {}): Bug => ({ number, state: "open", login: "factory-bot", body: body.replace(/sf-flaky-run:\w+/, "sf-flaky-run:alt"), comments: [], ...extra });
+  const open = flakyBuildWorld([{ name: "A" }], { bugs: [bug(50)] });
+  await open.step();
+  assert.equal(open.bugs.length, 1);
+  assert.match(open.bugs[0].comments[0].body, /zum 2\. Mal/);
+  open.build(headSha, "2026-12-02T00:00:00Z");
+  await open.step();
+  assert.match(open.bugs[0].comments[1].body, /zum 3\. Mal/);
+  const closed = flakyBuildWorld([{ name: "A" }], { bugs: [bug(50, { state: "closed" })] });
+  await closed.step();
+  assert.match(closed.bugs[1].body, /#50/);
+  const foreign = flakyBuildWorld([{ name: "A" }], { bugs: [bug(50, { login: "fremd" })] });
+  await foreign.step();
+  assert.deepEqual([foreign.bugs.length, foreign.bugs[0].comments.length], [2, 0]);
+  assert.ok(!foreign.bugs[1].body.includes("#50"));
+});
+
+test("Wackler: fällt GitHub zwischendurch aus, entsteht nichts doppelt und nichts geht verloren", asRoot, async () => {
+  const steps: ((cmd: string[]) => boolean)[] = [
+    (cmd) => cmd[1] === "pr" && cmd[2] === "comment", (cmd) => cmd[1] === "issue" && cmd[2] === "comment",
+    (cmd) => cmd[1] === "issue" && cmd[2] === "create" && cmd.some((x) => x.includes("Wackliger Test: B")),
+    (cmd) => cmd[1] === "issue" && cmd[2] === "edit",
+  ];
+  for (const askFrom of [2, 3]) for (const down of steps) {
+    const w = flakyBuildWorld([{ name: "A" }, { name: "B" }], { config: { label: "bug", askFrom } });
+    failing = (cmd) => cmd[0] === "gh" && down(cmd);
+    try { await w.step(); await w.step(); } finally { failing = null; }
+    // Was scheiterte, hat GitHub nie erreicht
+    w.sync();
+    await w.step();
+    const want = askFrom === 2 ? "factory:question" : "factory:accepting";
+    assert.equal(w.label, want);
+    assert.equal(w.bugs.length, 2);
+    assert.deepEqual([w.bugs.map((b) => b.comments.length), w.pr.length, w.comments.length], [[0, 0], 1, 1]);
+  }
+});
+
+test("Wackler: zwei → Rückfrage statt Abnahme, Issues trotzdem; „weiter“ beim selben Commit → Abnahme ohne zweite Frage", asRoot, async () => {
+  const w = flakyBuildWorld([{ name: "A" }, { name: "B" }, { name: "B" }]);
+  await w.step();
+  assert.deepEqual([w.label, w.launched, w.bugs.length, w.pr.length], ["factory:question", null, 2, 1]);
+  assert.equal(w.metrics()[0].status, "question");
+  assert.match(w.comments[0].body, /software-factory:question:build[\s\S]*\*\*weiter:\*\*[\s\S]*\*\*reparieren:\*\*/);
+  await w.step();
+  assert.equal(w.launched, null, "wartet auf die Antwort");
+  w.comments.push(at("factory-bot", "weiter", new Date().toISOString()));
+  await w.step();
+  assert.deepEqual(w.launched, { phase: "build", mode: "answer" });
+  assert.equal(JSON.parse(readFileSync(join(w.job, "verify.json"), "utf8")).sha, headSha);
+  assert.match(w.prompt, /„weiter“.*„reparieren“/);
+  const verify = readFileSync(join(w.job, "verify.json"), "utf8");
+  w.build(); writeFileSync(join(w.job, "verify.json"), verify);
+  await w.step();
+  assert.deepEqual([w.label, w.launched?.phase], ["factory:accepting", "accept"]);
+  assert.deepEqual([w.bugs.length, w.bugs.map((b) => b.comments.length)], [2, [0, 0]]);
+  for (const notes of [w.pr, w.comments]) assert.equal(notes.filter((x) => /2 wacklige Tests[\s\S]*gilt als grün/.test(x.body) && !/Rückfrage/.test(x.body)).length, 1, "Vermerk nach „weiter“");
+  assert.equal(w.comments.filter((c) => c.body.includes("Rückfrage")).length, 1);
+});
+
+test("Wackler: nach einer Code-Änderung gilt die Regel neu, die alte Antwort wirkt nicht weiter", asRoot, async () => {
+  const w = flakyBuildWorld([{ name: "A" }, { name: "B" }]);
+  await w.step();
+  w.comments.push(at("factory-bot", "reparieren", new Date().toISOString()));
+  await w.step();
+  const old = headSha;
+  try {
+    headSha = "neu5678";
+    const same = flakyBuildWorld([{ name: "A" }], { state: w.state() });
+    await same.step();
+    assert.equal(same.label, "factory:accepting");
+    assert.equal(same.state().flakyAsk, undefined);
+    w.build(headSha, "2026-12-02T00:00:00Z");
+    await w.step();
+    assert.equal(w.label, "factory:question");
+    assert.equal(w.comments.filter((c) => c.body.includes("Rückfrage")).length, 2);
+  } finally { headSha = old; }
+});
+
+test("Wackler: eigene Schwelle und eigenes Label; ein Label der Factory bekommt nie ein gemeldeter Test", asRoot, async () => {
+  const w = flakyBuildWorld([{ name: "A" }], { config: { label: "wackler", askFrom: 1 } });
+  await w.step();
+  assert.deepEqual([w.label, w.bugs[0].label], ["factory:question", "wackler"]);
+  for (const label of ["factory", "factory:review"]) {
+    const own = flakyBuildWorld([{ name: "A" }], { config: { label, askFrom: 2 } });
+    await own.step();
+    assert.equal(own.bugs[0].label, "bug");
+  }
 });
 
 // ---------- Netzausfall ----------
@@ -1278,7 +1518,6 @@ test("skillsGate: Plugin nur aus Anthropics Verzeichnis → zählt als „fehlt�
   assert.equal(g.key, "missing");
   assert.match(g.reason, /Anthropics Verzeichnis/);
 });
-
 
 test("Skill-Stand passt nicht: kein neuer Lauf, Kommentar nur einmal je Ursache, laufender Lauf bleibt", async () => {
   setFactoryLogin("factory-bot");

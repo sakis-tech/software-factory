@@ -71,6 +71,24 @@ Hat das Projekt Wiederhol-Befehle eingerichtet (`retest` in `.factory/setup.json
 
 Ohne `retest` laufen volle Prüfläufe ohne diese Regeln, `--targeted` meldet, dass es nicht eingerichtet ist.
 
+### Wackler
+
+Ein Wackler ist ein alter Test, der nur manchmal rot ist. Nur `factory-verify` stuft ihn so ein, nie ein Agent, und nur im Bau und mit `retest`. Nach einem roten vollen Lauf prüft es der Reihe nach, ohne Code-Änderung:
+
+1. Stammt alles Rote aus Tests mit Wiederhol-Befehl, mit lesbaren Ergebnissen und eindeutiger Datei? Sind z. B. Lint oder Build rot, endet es hier.
+2. Die roten Testdateien allein: Sind alle roten Tests jetzt grün? Ein Test, der dabei fehlt oder übersprungen wird, bleibt rot.
+3. Liegen alle in Dateien, die der Branch weder neu angelegt noch geändert hat? Ein wackliger Test des Features wird im selben Bau repariert.
+4. Jede rote Prüfung noch einmal ganz, auf demselben Commit: Ist sie grün? Sonst stört z. B. ein neuer Test die Daten des alten.
+
+Bei jedem Nein bleibt der Lauf rot, ohne weitere Wiederholung; `verify.json` nennt unter `aloneGreen`, welche Tests allein grün waren. Bei viermal Ja ist der Lauf grün, und die Tests stehen unter `flaky`. Die Wiederholungen zählen nicht als volle Läufe.
+
+Meldet der Bau `built`, schreibt der Runner (nicht der Agent):
+
+- Je Wackler ein Issue mit Label `flaky.label`. Gibt es zum selben Test schon ein offenes Issue der Factory, bekommt es einen Kommentar mit Zähler; ist es geschlossen, entsteht ein neues mit Verweis. Je Prüflauf und Test gibt es höchstens einen Eintrag (unsichtbarer Marker), auch wenn GitHub zwischendurch ausfällt. Diese Issues starten nie von selbst einen Bau.
+- Einen Vermerk im Pull Request und im Issue des Features, dazu `flaky` im Lauf-Bericht (`runs/*.json`) und die Anzahl in `metrics.jsonl`.
+
+Ab `flaky.askFrom` verschiedenen Wacklern fragt der Runner dich im Issue, statt die Abnahme zu starten. „weiter“: Der Bau gilt als grün, ohne neuen Prüflauf, solange der Commit gleich bleibt. „reparieren“: Der Bau-Agent sucht die Ursache in diesem Pull Request. Für denselben Commit fragt er nur einmal, nach einer Code-Änderung gilt die Regel neu.
+
 ## Wenn ein fertiger Lauf nicht endet
 
 `claude -p` beendet sich nach der letzten Antwort erst, wenn im Hintergrund nichts mehr läuft. Ein Hintergrund-Befehl mit langer eigener Laufzeit oder ein Teil-Agent, der endlos wartet, hält einen fertigen Lauf auf. Eine Wartegrenze (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) löst das nicht: Sie wirkt beim ersten Fall gar nicht und stoppt beim zweiten auch Teil-Agenten, die noch arbeiten. Die Factory lässt sie deshalb ausgeschaltet (`0`).
