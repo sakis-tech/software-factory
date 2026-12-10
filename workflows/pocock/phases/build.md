@@ -8,7 +8,7 @@ Die Factory steuert den Bau in festen Schritten, jeder Schritt ist ein eigener A
 
 Die Factory meldet `architecture` und `implementing` selbst. Du meldest `done` am Ende von `/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec` und `/mattpocock-skills:implement`, im Abschluss erst `verifying` und am Ende `built`. `question` und `failed` meldest du, wann immer sie nötig sind.
 
-**Volle Suite und App-Bau** laufen erst im Abschluss: `factory-verify` und Wiederholungs-Nachweise, die die Spec verlangt. Vorher (Tickets, Merger, AK-Abgleich, Code-Review) prüft jeder nur die betroffenen Tests, weil jeder spätere Commit einen früheren vollen Lauf wertlos macht.
+**Volle Suite und App-Bau** laufen erst im Abschluss: `factory-verify` und Wiederholungs-Nachweise, die die Spec verlangt. Vorher (Tickets, Merger, AK-Abgleich, Code-Review) prüft jeder nur die betroffenen Tests, weil jeder spätere Commit einen früheren vollen Lauf wertlos macht. Einzige Ausnahme: der eine Lauf der ganzen Vitest-Sammlung zu Beginn des AK-Abgleichs, damit Fehler zwischen Tickets vor dem Abschluss auffallen.
 
 **Ehrlich einschätzen:** Im PR-Text unter „Merge Danger“ offen sagen, was riskant ist und wo du unsicher bist.
 
