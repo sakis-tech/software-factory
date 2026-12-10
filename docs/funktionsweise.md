@@ -93,6 +93,12 @@ Meldet der Bau `built`, schreibt der Runner (nicht der Agent):
 
 Ab `flaky.askFrom` verschiedenen Wacklern fragt der Runner dich im Issue, statt die Abnahme zu starten. „weiter“: Der Bau gilt als grün, ohne neuen Prüflauf, solange der Commit gleich bleibt. „reparieren“: Der Bau-Agent sucht die Ursache in diesem Pull Request. Für denselben Commit fragt er nur einmal, nach einer Code-Änderung gilt die Regel neu.
 
+## Zeitbudget
+
+`factory-verify` misst, wie lange der volle Prüflauf dauert: die Laufzeiten aller Checks zusammen, ohne Installation und ohne Wiederholungen wegen Wacklern. Dauer (gesamt und je Check) und die 10 langsamsten Tests stehen in `verify.json` (`seconds`, `slowest`), nach einem grünen Bau auch im Lauf-Bericht (`runs/*.json`, Feld `verify`), die Dauer als `verifySeconds` in `metrics.jsonl`. Die Liste gibt es für Checks mit `retest`; sie kommt aus deren JUnit-Ergebnissen und fehlt, wenn sich diese nicht lesen lassen.
+
+Trägt das Projekt eine Höchstdauer ein (`budgetMinutes`, siehe [Einstellungen](einstellungen.md#projekt-factorysetupjson)) und dauert der grüne Prüflauf eines Baus länger, schreibt der Runner einen Vermerk in den Pull Request: Dauer, Budget, Commit und die 10 langsamsten Tests, je Prüflauf höchstens einen. Der Bau läuft normal weiter. Ist der Pull Request fertig und war der letzte Prüflauf zu lang, fragt dich die Projektleitung (Wächter): ausdünnen oder Budget anheben? Den Merge hält das nicht auf. Rote und gezielte Läufe lösen nie einen Vermerk aus.
+
 ## Wenn ein fertiger Lauf nicht endet
 
 `claude -p` beendet sich nach der letzten Antwort erst, wenn im Hintergrund nichts mehr läuft. Ein Hintergrund-Befehl mit langer eigener Laufzeit oder ein Teil-Agent, der endlos wartet, hält einen fertigen Lauf auf. Eine Wartegrenze (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) löst das nicht: Sie wirkt beim ersten Fall gar nicht und stoppt beim zweiten auch Teil-Agenten, die noch arbeiten. Die Factory lässt sie deshalb ausgeschaltet (`0`).

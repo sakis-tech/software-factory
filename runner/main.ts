@@ -863,6 +863,7 @@ const FLAKY = "<!-- sf-flaky";
 /** Vermerk zu Wacklern. Bewusst kein Factory-Marker: Er ist kein Zustandswechsel und darf eine Antwort nicht „verbrauchen“. */
 export const isFlakyNote = (c: Comment) => !!FACTORY_LOGIN && loginOf(c) === FACTORY_LOGIN && c.body.startsWith(FLAKY);
 
+const isText = (v: unknown): v is string => typeof v === "string";
 const shortHash = (...parts: unknown[]) => createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 16);
 const testId = (t: FlakyTest) => shortHash(t.file, t.name);
 /** Texte aus dem Job vor dem Veröffentlichen: ohne Zugangsdaten und ohne Kommentar-Marker */
@@ -871,7 +872,6 @@ const inlineCode = (s: string) => "`" + publicText(s, 300).replace(/\s+/g, " ").
 
 /** Wackler aus dem Ergebnis von factory-verify, oder null. `key` steht für diesen einen Prüflauf. */
 function flakyBuild(cfg: Config, verify: any): FlakyBuild | null {
-  const isText = (v: unknown): v is string => typeof v === "string";
   const tests = new Map<string, FlakyTest>();
   for (const t of Array.isArray(verify?.flaky) ? verify.flaky : []) {
     if (!isText(t?.file) || !isText(t?.name)) continue;
@@ -894,6 +894,12 @@ const ghLines = async (path: string, jq: string): Promise<any[]> =>
 const ownComments = async (repo: string, n: number): Promise<string[]> =>
   (await ghLines(`repos/${repo}/issues/${n}/comments?per_page=100`, '.[] | {login: .user.login, body: (.body // "")}'))
     .filter((c) => c.login === FACTORY_LOGIN).map((c) => String(c.body));
+
+/** Kommentiert den Pull Request, wenn der Marker dort noch nicht steht */
+async function commentPrOnce(repo: string, pr: number, mark: string, body: string) {
+  if ((await ownComments(repo, pr)).some((x) => x.includes(mark))) return;
+  await gh(["pr", "comment", String(pr), "-R", repo, "--body-file", "-"], body);
+}
 
 /** Meldet jeden Wackler als Issue: neu, oder als Kommentar am noch offenen. Liefert je Test die Issue-Nummer. */
 async function reportFlaky(repo: string, feature: number, f: FlakyBuild, pr?: { url: string }): Promise<Map<FlakyTest, number>> {
@@ -950,7 +956,7 @@ async function settleFlaky(cfg: Config, c: Container, f: FlakyBuild, ask: boolea
   const note = `${mark}\n### ⚠️ ${one ? "Ein wackliger Test" : `${f.tests.length} wacklige Tests`}\n\n${what}\n\n` +
     (ask ? `_Die Factory fragt dazu im Issue #${c.issue} nach._` : `_Der Bau gilt als grün. ${one ? "Der Test hat" : "Die Tests haben"} mit diesem Pull Request nichts zu tun._`);
   const has = async (n: number, m: string) => (await ownComments(c.repo, n)).some((x) => x.includes(m));
-  if (pr && !(await has(pr.number, mark))) await gh(["pr", "comment", String(pr.number), "-R", c.repo, "--body-file", "-"], note);
+  if (pr) await commentPrOnce(c.repo, pr.number, mark, note);
   if (!ask) {
     if (!(await has(c.issue, mark))) await gh(["issue", "comment", String(c.issue), "-R", c.repo, "--body-file", "-"], note);
     return;
@@ -967,6 +973,37 @@ async function settleFlaky(cfg: Config, c: Container, f: FlakyBuild, ask: boolea
 const flakyHint = (sha: string) => `Rückfrage zu wackligen Tests (siehe letzte Kommentare): Der Prüflauf auf Commit ${sha} ist grün und liegt wieder unter /work/verify.json. ` +
   `Er gilt, solange der Branch auf genau diesem Commit steht. Hat der Mensch „weiter“ geantwortet und danach nichts anderes verlangt, geht das jeder anderen Anweisung vor: nichts ändern, den Standard-Branch nicht einmischen, kein \`factory-verify\`; melde sofort \`factory-report built "…" --pr <url>\`. ` +
   `Hat er „reparieren“ geantwortet: Suche die Ursache und behebe sie in diesem Pull Request, danach der normale Abschluss. Ist die Antwort unklar: \`factory-report question\`.`;
+
+// ---------- Zeitbudget: Dauer des vollen Prüflaufs ----------
+// factory-verify misst sie und nennt sie in verify.json, dazu das Budget des Projekts (`budgetMinutes`) und die langsamsten Tests.
+
+type SlowTest = { check: string; file: string | null; name: string; seconds: number };
+type VerifyTiming = { seconds: number; budgetMinutes: number | null; overBudget: boolean; slowest: SlowTest[]; sha: string; key: string };
+
+/** Dauer des Prüflaufs, oder null, wenn das Ergebnis keine nennt. `key` steht für diesen einen Prüflauf. */
+function verifyTiming(verify: any): VerifyTiming | null {
+  const isSeconds = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  if (!isSeconds(verify?.seconds)) return null;
+  const budgetMinutes = isSeconds(verify.budgetMinutes) && verify.budgetMinutes > 0 ? verify.budgetMinutes : null;
+  const slowest = (Array.isArray(verify.slowest) ? verify.slowest : []).filter((t: any) => isText(t?.name) && isSeconds(t.seconds)).slice(0, 10)
+    .map((t: any): SlowTest => ({ check: isText(t.check) ? publicText(t.check, 300) : "", file: isText(t.file) ? publicText(t.file, 300) : null, name: publicText(t.name, 300), seconds: t.seconds }));
+  return {
+    seconds: verify.seconds, budgetMinutes, slowest, sha: String(verify.sha), key: shortHash(verify.sha, verify.at),
+    overBudget: budgetMinutes !== null && verify.seconds > budgetMinutes * 60,
+  };
+}
+
+/** Vermerkt einen zu langen Prüflauf im Pull Request. Kein Factory-Marker: Der Vermerk ist kein Zustandswechsel. */
+async function noteOverBudget(c: Container, t: VerifyTiming) {
+  const pr = await findPr(c.repo, c.issue, "open");
+  if (!pr) return;
+  const mark = `<!-- sf-budget:${t.key} -->`;
+  const total = Math.round(t.seconds);
+  const list = t.slowest.map((x, i) => `${i + 1}. ${x.seconds.toFixed(1).replace(".", ",")} s: ${inlineCode(x.name)}${x.file ? ` in ${inlineCode(x.file)}` : ""} (Check ${inlineCode(x.check)})`).join("\n");
+  await commentPrOnce(c.repo, pr.number, mark,
+    `${mark}\n### ⏱️ Prüflauf länger als das Zeitbudget\n\nDer volle Prüflauf auf Commit ${t.sha} dauerte ${Math.floor(total / 60)} Min. ${total % 60} Sek., das Budget sind ${String(t.budgetMinutes).replace(".", ",")} Min.\n\n` +
+    (list ? `Die langsamsten Tests:\n\n${list}\n\n` : "") + `_Das hält den Pull Request nicht auf._`);
+}
 
 // ---------- Nutzungslimit von Claude (5-Stunden- bzw. Wochenfenster) ----------
 
@@ -1231,7 +1268,9 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
   const restarting = !ended && !hit && !!cause && mayRestart(st0, run);
   // Grüner Bau mit wackligen Tests. Für denselben Commit wird nur einmal gefragt (eine wiederholte Auswertung zählt als dieselbe Frage).
   const built = ended && c.phase === "build" && status.status === "accepting";
-  const flaky = built ? flakyBuild(cfg, readJobJson(join(dir, "verify.json"), 2_000_000)) : null;
+  const verify = built ? readJobJson(join(dir, "verify.json"), 2_000_000) : null;
+  const flaky = flakyBuild(cfg, verify);
+  const timing = verifyTiming(verify);
   const askFlaky = !!flaky && flaky.tests.length >= flaky.askFrom && (st0.flakyAsk?.sha !== flaky.sha || st0.flakyAsk.run === run);
   const metricStatus = askFlaky ? "question" : ended ? (status.status === "review" && status.unresolved ? "unresolved" : status.status) : hit ? "paused" : restarting ? "restarted" : "failed";
   const metricCause = ended ? null : hit ? null : cause ?? stop?.cause ?? null;
@@ -1244,6 +1283,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
   const errTail = redact(readJobFile(join(dir, "claude.err"), 1500) ?? "");
   const seconds = Math.max(0, Math.round((Date.parse(c.finishedAt) - Date.parse(c.startedAt)) / 1000));
   if (ended) {
+    if (timing?.overBudget) await noteOverBudget(c, timing);
     if (flaky) await settleFlaky(cfg, c, flaky, askFlaky);
     if (built) {
       const { flakyAsk, ...st } = getState(cfg, c.repo, c.issue);
@@ -1308,6 +1348,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
       ...(cause === "hang" ? { hang: { step: status.step || c.phase, lastCommand: lastCommand(tail), quietMinutes: stop?.quietMinutes ?? null } } : {}),
       result: typeof result.result === "string" ? redact(result.result.slice(0, 4000)) : null,
       ...(flaky ? { flaky: flaky.tests.map((t) => ({ ...t, message: publicText(t.message, 800) })) } : {}),
+      ...(timing ? { verify: { ...timing, key: undefined } } : {}),
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail, skillsRef: c.skillsRef ?? null,
       memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
     }, null, 2));
@@ -1316,7 +1357,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
   // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
-    status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null, verifyRuns, flaky: built ? flaky?.tests.length ?? 0 : null,
+    status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null, verifyRuns, verifySeconds: timing?.seconds ?? null, flaky: built ? flaky?.tests.length ?? 0 : null,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model, skillsRef: c.skillsRef ?? null,
     memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
   }) + "\n");

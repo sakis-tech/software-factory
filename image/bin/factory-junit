@@ -3,9 +3,11 @@
 //
 //   factory-junit <ordner>     (im Repo-Ordner aufrufen)
 //
-// Ausgabe: {"red": [{file, name, message}], "green": [{file, name}]}. Ein Test ist durch Datei und Namen bestimmt und gilt
-// als rot, sobald einer seiner Einträge rot ist. `file` ist der Pfad im Repo oder null, wenn er nicht eindeutig ist.
-// Übersprungene Tests stehen in keiner Liste. Exit 1: keine Ergebnisse, oder eine Datei ist nicht lesbar.
+// Ausgabe: {"red": [{file, name, message}], "green": [{file, name}], "times": [{file, name, seconds}]}. Ein Test ist durch
+// Datei und Namen bestimmt und gilt als rot, sobald einer seiner Einträge rot ist. `file` ist der Pfad im Repo oder null,
+// wenn er nicht eindeutig ist. Übersprungene Tests stehen in keiner Liste. `times`: Dauer je Test, Einträge desselben Tests
+// zusammengezählt; Tests ohne lesbare Zeit fehlen, und `file` ist dort notfalls der Ort aus dem Ergebnis.
+// Exit 1: keine Ergebnisse, oder eine Datei ist nicht lesbar.
 "use strict";
 const { execFileSync } = require("node:child_process");
 const { readdirSync, readFileSync } = require("node:fs");
@@ -42,7 +44,7 @@ function parse(xml) {
     for (const [, k, dq, sq] of attrText.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attr[k] = decode(dq ?? sq);
     if (tag === "testcase") {
       const suite = stack.findLast((e) => e.tag === "testsuite")?.attr ?? {};
-      test = { name: attr.name ?? "", places: [attr.file, suite.file, attr.classname, suite.name].filter(Boolean), problems: [], skipped: false };
+      test = { name: attr.name ?? "", places: [attr.file, suite.file, attr.classname, suite.name].filter(Boolean), time: attr.time ?? "", problems: [], skipped: false };
       cases.push(test);
     } else if (test && (tag === "failure" || tag === "error")) {
       problem = { message: attr.message ?? "", text: "" };
@@ -70,7 +72,7 @@ try {
   const dir = process.argv[2];
   const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith(".xml"));
   if (!files.length) throw new Error("keine Ergebnisse");
-  const known = new Map(), tests = new Map();
+  const known = new Map(), tests = new Map(), times = new Map();
   for (const c of files.flatMap((f) => parse(readFileSync(join(dir, f), "utf8").replace(/^﻿/, "")))) {
     const where = c.places.join("\0");
     if (!known.has(where)) known.set(where, fileOf(c.places));
@@ -81,11 +83,15 @@ try {
       t.message ||= printable(c.problems.map((p) => (p.text.includes(p.message) ? p.text : `${p.message}\n${p.text}`)).join("\n")).trim();
     } else if (!c.skipped) t.green = true;
     tests.set(key, t);
+    if (c.skipped || !/^\d+(\.\d+)?(e[+-]?\d+)?$/i.test(c.time)) continue;
+    const place = file ?? c.places[0] ?? null, timeKey = `${place}\0${name}`;
+    times.set(timeKey, { file: place, name, seconds: (times.get(timeKey)?.seconds ?? 0) + Number(c.time) });
   }
   const all = [...tests.values()];
   console.log(JSON.stringify({
     red: all.filter((t) => t.red).map(({ file, name, message }) => ({ file, name, message: shorten(message) })),
     green: all.filter((t) => t.green && !t.red).map(({ file, name }) => ({ file, name })),
+    times: [...times.values()].map((t) => ({ ...t, seconds: Math.round(t.seconds * 1000) / 1000 })),
   }));
 } catch (e) {
   console.error(`Testergebnisse nicht lesbar: ${e.message}`);

@@ -69,7 +69,8 @@ Anweisung:
 1. PR, Abnahmebericht und Checks prüfen.
 2. Im Branch dieses PRs (git fetch, checkout des PR-Branches, zuerst origin/main hineinmergen) einen Commit "docs(PROJ-X): Feature-Übersicht und Approved" pushen: Feature in features/INDEX.md auf Approved und im selben Commit die Schritte, die die CLAUDE.md des Projekts für "PR fertig" nennt. Fehlt dort der Abschnitt, gibt es keine weiteren Schritte. Sagt die CLAUDE.md für diesen Fall etwas anderes, gilt die CLAUDE.md. Ist der Commit schon im Branch, nichts doppelt machen. Kein eigener Branch, kein eigener PR.
 3. Nennt die CLAUDE.md für "PR fertig" Schritte vor der Merge-Empfehlung (z. B. eine Probe), diese jetzt erledigen.
-4. 👉 in vier Teilen, mit $(preview_hint) und deiner Empfehlung. Gemergt wird erst, wenn der Nutzer "mergen" schreibt; dann mergst du.
+4. $(budget_step "$nr") Die Frage steht im 👉 nach „Wann du mergen kannst“.
+5. 👉 in vier Teilen, mit $(preview_hint) und deiner Empfehlung. Gemergt wird erst, wenn der Nutzer "mergen" schreibt; dann mergst du.
 EOF
       ;;
     done) cat <<EOF

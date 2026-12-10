@@ -38,6 +38,9 @@ if ! WRONG=$(jq -r '. as $s |
       elif ($s.checks[$k] | type) != "string" or $s.checks[$k] == "" then "retest.\($k): Unter \"checks\" gibt es keinen Check mit diesem Namen."
       else empty end
     end,
+    if has("budgetMinutes") | not then empty
+    elif (.budgetMinutes | type) != "number" or .budgetMinutes <= 0 then "budgetMinutes muss eine Zahl größer 0 sein (Minuten)."
+    else empty end,
     if has("flaky") | not then empty
     elif (.flaky | type) != "object" then "\"flaky\" muss ein Objekt sein ({\"label\": \"bug\", \"askFrom\": 2})."
     else .flaky |
@@ -122,21 +125,31 @@ SHA=$(git rev-parse HEAD)
 LOGDIR="$WORKDIR/verify-logs"
 rm -rf "$LOGDIR" "$RESULTDIR"; mkdir -p "$LOGDIR"
 RESULTS="[]"; FAILED=0; RED="{}"
+# Dauer der Checks ohne Wiederholungen von Wacklern, und die langsamsten Tests aus den Testergebnissen des ersten Durchgangs
+TOTAL_MS=0; SLOWEST="$WORKDIR/verify-slowest.json"; echo '[]' > "$SLOWEST"
 while IFS=$'\t' read -r NAME CMD; do
   [ -z "$NAME" ] && continue
   echo "▶ $NAME: $CMD"
   KEY=$(safe_name "$NAME")
   LOG="$LOGDIR/$KEY.log"
   RETEST=$(retest_of "$NAME")
+  START=${EPOCHREALTIME//[.,]/}
   run_cmd "$CMD" "$LOG" ${RETEST:+"$RESULTDIR/$KEY"}; CODE=$?
+  MS=$(( (${EPOCHREALTIME//[.,]/} - START) / 1000 )); [ $MS -ge 0 ] || MS=0
+  TOTAL_MS=$((TOTAL_MS + MS))
   TAIL=$(tail -n 25 "$LOG")
   if [ $CODE -eq 0 ]; then echo "  ✓ bestanden"; else echo "  ✗ fehlgeschlagen (Exit $CODE), volle Ausgabe: $LOG"; printf "%s\n" "$TAIL"; FAILED=1; fi
-  if [ $CODE -ne 0 ] && [ -n "$RETEST" ]; then
-    # Welche Testdateien waren rot? complete: Alle roten Tests sind bekannt und ihre Dateien eindeutig
-    "$TOOLS/factory-junit" "$RESULTDIR/$KEY" > "$RESULTDIR/$KEY.json" || echo '{"red":[]}' > "$RESULTDIR/$KEY.json"
-    RED=$(jq --arg n "$NAME" --slurpfile r "$RESULTDIR/$KEY.json" '.[$n] = ($r[0].red | {files: (map(.file // empty) | unique), complete: (length > 0 and all(.file != null))})' <<<"$RED")
+  if [ -n "$RETEST" ]; then
+    # Ohne lesbare Testergebnisse fehlt nach Grün nur die Liste der langsamsten Tests, das ist keine Meldung wert
+    "$TOOLS/factory-junit" "$RESULTDIR/$KEY" > "$RESULTDIR/$KEY.json" 2> "$RESULTDIR/$KEY.err" || echo '{"red":[],"times":[]}' > "$RESULTDIR/$KEY.json"
+    jq --arg n "$NAME" --slurpfile r "$RESULTDIR/$KEY.json" '. + [$r[0].times[] | {check: $n} + .] | sort_by(-.seconds) | .[:10]' "$SLOWEST" > "$SLOWEST.neu" && mv "$SLOWEST.neu" "$SLOWEST"
+    if [ $CODE -ne 0 ]; then
+      cat "$RESULTDIR/$KEY.err" >&2
+      # Welche Testdateien waren rot? complete: Alle roten Tests sind bekannt und ihre Dateien eindeutig
+      RED=$(jq --arg n "$NAME" --slurpfile r "$RESULTDIR/$KEY.json" '.[$n] = ($r[0].red | {files: (map(.file // empty) | unique), complete: (length > 0 and all(.file != null))})' <<<"$RED")
+    fi
   fi
-  RESULTS=$(jq --arg n "$NAME" --arg c "$CMD" --argjson e $CODE --arg t "$TAIL" --arg l "$LOG" '. + [{name:$n, cmd:$c, exit:$e, tail:$t, log:$l}]' <<<"$RESULTS")
+  RESULTS=$(jq --arg n "$NAME" --arg c "$CMD" --argjson e $CODE --arg t "$TAIL" --arg l "$LOG" --argjson ms $MS '. + [{name:$n, cmd:$c, exit:$e, tail:$t, log:$l, seconds:(($ms / 100 | round) / 10)}]' <<<"$RESULTS")
 done <<< "$CHECKS"
 
 # Wackler: Ist alles Rote wacklig, gilt der Lauf als grün. Reihenfolge und Regeln: docs/funktionsweise.md
@@ -184,11 +197,14 @@ fi
 printf '%s\n' "$RED" > "$RED_FILE"
 
 jq -n --arg sha "$SHA" --argjson r "$RESULTS" --argjson ok $([ $FAILED -eq 0 ] && echo true || echo false) \
-  --slurpfile flaky "$FLAKY" --slurpfile alone "$ALONE" --slurpfile s .factory/setup.json \
+  --slurpfile flaky "$FLAKY" --slurpfile alone "$ALONE" --slurpfile s .factory/setup.json --slurpfile slow "$SLOWEST" --argjson ms $TOTAL_MS \
   '{sha:$sha, ok:$ok, results:$r, at:(now|todate), flaky:$flaky[0], aloneGreen:($alone[0] | map(del(.message))),
-    flakyConfig:({label:"bug", askFrom:2} + ($s[0].flaky // {}) | {label, askFrom})}' > "$WORKDIR/verify.json"
+    flakyConfig:({label:"bug", askFrom:2} + ($s[0].flaky // {}) | {label, askFrom}),
+    seconds:($ms / 1000 | round), budgetMinutes:($s[0].budgetMinutes // null), slowest:$slow[0]}' > "$WORKDIR/verify.json"
 {
-  printf '**Checks auf Commit `%s`**\n\n| Check | Befehl | Ergebnis |\n|---|---|---|\n' "${SHA:0:7}"
+  printf '**Checks auf Commit `%s`**\n\n' "${SHA:0:7}"
+  jq -r '"Dauer: \(.seconds / 60 | floor) Min. \(.seconds % 60) Sek." + (if .budgetMinutes then " (Budget: \(.budgetMinutes | tostring | sub("\\."; ",")) Min.)" else "" end)' "$WORKDIR/verify.json"
+  printf '\n| Check | Befehl | Ergebnis |\n|---|---|---|\n'
   jq -r '.[] | "| \(.name) | `\(.cmd)` | \(if .flaky then "✅ nach Wiederholung" elif .exit == 0 then "✅" else "❌ Exit \(.exit)" end) |"' <<<"$RESULTS"
   jq -r 'if length > 0 then "\n⚠️ **Wackler:** Diese alten Tests waren rot und ohne Code-Änderung wieder grün:\n" else empty end,
     (.[] | "- `\(.name | gsub("[`\n]"; "\u0027"))` (`\(.file)`)")' "$FLAKY"

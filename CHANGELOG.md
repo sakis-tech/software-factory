@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-10: Die Factory misst die Dauer des vollen Prüflaufs und die 10 langsamsten Tests; ist ein Zeitbudget eingetragen (`budgetMinutes`) und überschritten, steht das im Pull Request, und die Projektleitung fragt nach.
 - 2026-12-10: Eine Testarten-Regel legt fest, welcher Test wofür gedacht ist: Browser-Tests nur für echte Nutzerwege und für Verhalten, das sich nur an der gebauten App zeigt, alles andere ohne Browser.
 - 2026-12-10: Der Abgleich nach dem letzten Ticket vergleicht jedes Akzeptanzkriterium zuerst mit der Spec; weicht ein Ticket davon ab, gilt die Spec.
 - 2026-12-10: `factory-verify` erkennt alte Tests, die nur manchmal rot sind: Sie halten den Bau nicht mehr auf, werden als Issue gemeldet und im Pull Request vermerkt, und ab zwei in einem Bau fragt die Factory nach.

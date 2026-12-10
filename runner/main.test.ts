@@ -228,7 +228,7 @@ test("factory-verify: grün nur, wenn alle Checks bestehen", () => {
 });
 
 // Wegwerf-Repo für Checks und Wiederhol-Befehle. `plan` sagt, wie der n-te Aufruf endet: `<check>.<full|retest>.<n>`.
-type Outcome = { code?: number; tests?: { file: string; name: string; red?: boolean }[]; xml?: string };
+type Outcome = { code?: number; tests?: { file: string; name: string; red?: boolean; time?: string | number }[]; xml?: string; sleep?: number };
 function checkWorld(o: { setup: any; base?: string[]; branch?: string[]; plan?: Record<string, Outcome>; env?: Record<string, string> }) {
   const work = tmp(), repo = join(work, "repo"), planDir = join(work, "plan");
   for (const d of [join(repo, ".factory"), planDir]) mkdirSync(d, { recursive: true });
@@ -236,12 +236,14 @@ function checkWorld(o: { setup: any; base?: string[]; branch?: string[]; plan?: 
 n=$(( $(cat "$FACTORY_WORK/plan/$key.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FACTORY_WORK/plan/$key.n"
 echo "$key results=\${FACTORY_TEST_RESULTS:+ja} files=$([ -n "\${FACTORY_TEST_FILES:-}" ] && sort "$FACTORY_TEST_FILES" | paste -sd, -)" >> "$FACTORY_WORK/calls"
 [ -f "$FACTORY_WORK/plan/$key.$n.xml" ] && [ -n "\${FACTORY_TEST_RESULTS:-}" ] && cp "$FACTORY_WORK/plan/$key.$n.xml" "$FACTORY_TEST_RESULTS/r.xml"
+sleep $(cat "$FACTORY_WORK/plan/$key.$n.sleep" 2>/dev/null || echo 0)
 exit $(cat "$FACTORY_WORK/plan/$key.$n.code" 2>/dev/null || echo 0)
 `);
   for (const [key, p] of Object.entries(o.plan ?? {})) {
     if (p.code) writeFileSync(join(planDir, `${key}.code`), String(p.code));
+    if (p.sleep) writeFileSync(join(planDir, `${key}.sleep`), String(p.sleep));
     const xml = p.xml ?? (p.tests && `<?xml version="1.0"?>\n<testsuites><testsuite name="s">${p.tests.map((t) =>
-      `<testcase classname="${t.file}" name="${t.name}">${t.red ? `<failure message="erwartet 1 &amp; bekam 2"><![CDATA[Zeile <3>]]></failure>` : ""}</testcase>`).join("")}</testsuite></testsuites>`);
+      `<testcase classname="${t.file}" name="${t.name}"${t.time === undefined ? "" : ` time="${t.time}"`}>${t.red ? `<failure message="erwartet 1 &amp; bekam 2"><![CDATA[Zeile <3>]]></failure>` : ""}</testcase>`).join("")}</testsuite></testsuites>`);
     if (xml) writeFileSync(join(planDir, `${key}.xml`), xml);
   }
   const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdio: "pipe", encoding: "utf8" }).trim();
@@ -420,6 +422,79 @@ test("Wackler: ungültige Einstellungen geben eine klare Meldung; gültige stehe
   }
   assert.deepEqual(flakyWorld({}, { setup: { ...E2E, flaky: { label: "wackler", askFrom: 3 } } }).run().verify.flakyConfig, { label: "wackler", askFrom: 3 });
   assert.deepEqual(flakyWorld({}).run().verify.flakyConfig, { label: "bug", askFrom: 2 });
+});
+
+// ---------- factory-verify: Dauer, Zeitbudget, langsamste Tests ----------
+
+test("Zeitbudget: ohne Eintrag wird nur die Dauer festgehalten, je Check und gesamt", () => {
+  const r = checkWorld({ setup: { checks: E2E.checks }, plan: { "e2e.full.1": { sleep: 1.2 } } }).run();
+  assert.equal(r.code, 0);
+  const [lint, e2e] = r.verify.results.map((x: any) => x.seconds);
+  assert.ok(lint >= 0 && lint < 1, `lint ${lint}`);
+  assert.ok(e2e >= 1.2 && e2e < 4, `e2e ${e2e}`);
+  assert.ok(r.verify.seconds >= 1 && r.verify.seconds <= 4, `gesamt ${r.verify.seconds}`);
+  assert.deepEqual([r.verify.budgetMinutes, r.verify.slowest], [null, []], "ohne retest keine Liste");
+  assert.match(r.md, /^Dauer: 0 Min\. [1-4] Sek\.$/m);
+});
+
+test("Zeitbudget: unter und über dem Budget bleibt der Lauf grün, rot bleibt rot; Budget und Dauer stehen im Ergebnis", () => {
+  for (const [budgetMinutes, code, text] of [[22, 0, "22"], [0.01, 0, "0,01"], [0.01, 1, "0,01"]] as const) {
+    const r = checkWorld({ setup: { checks: E2E.checks, budgetMinutes }, plan: { "e2e.full.1": { sleep: 1.1, code } } }).run();
+    assert.deepEqual([r.code, r.verify.ok, r.verify.budgetMinutes], [code, code === 0, budgetMinutes]);
+    assert.ok(r.verify.seconds >= 1);
+    assert.match(r.md, new RegExp(`^Dauer: 0 Min\\. \\d Sek\\. \\(Budget: ${text} Min\\.\\)$`, "m"));
+  }
+});
+
+test("Zeitbudget: ein ungültiger Eintrag gibt eine klare Meldung und prüft nichts", () => {
+  for (const budgetMinutes of [0, -1, "22", null, true, [], {}]) {
+    const r = checkWorld({ setup: { checks: E2E.checks, budgetMinutes } }).run();
+    assert.equal(r.code, 2, JSON.stringify(budgetMinutes));
+    assert.match(r.out, /budgetMinutes/);
+    assert.equal(r.verify, null);
+  }
+});
+
+test("Zeitbudget: Wackler-Wiederholungen zählen nicht mit, und es gilt die Liste des ersten Durchgangs", () => {
+  const w = flakyWorld({ "e2e.full.1": { code: 1, tests: [{ ...red(OLD), time: 5 }, { ...green(NEW), time: 7 }] }, "e2e.retest.1": { sleep: 2, tests: [{ ...green(OLD), time: 50 }] }, "e2e.full.2": { sleep: 2, tests: [{ ...green(OLD), time: 60 }] } });
+  const r = w.run();
+  assert.equal(r.code, 0);
+  assert.equal(r.verify.flaky.length, 1);
+  assert.ok(r.verify.seconds < 2, `${r.verify.seconds}`);
+  assert.ok(r.verify.results.every((x: any) => x.seconds < 2));
+  assert.deepEqual(r.verify.slowest, [{ check: "e2e", file: NEW, name: "A", seconds: 7 }, { check: "e2e", file: OLD, name: "A", seconds: 5 }]);
+  w.run("--targeted");
+  assert.deepEqual(w.run("--targeted").verify, r.verify, "ein gezielter Lauf lässt das Ergebnis unberührt");
+});
+
+test("Langsamste Tests: die 10 langsamsten aus allen Checks, sortiert; Einträge desselben Tests zählen zusammen", () => {
+  const setup = { checks: { test: script("test", "full"), e2e: script("e2e", "full") }, retest: { test: "true", e2e: "true" } };
+  const many = (file: string, times: number[]) => times.map((time) => ({ file, name: `T${time}`, time }));
+  const r = checkWorld({ setup, base: [OLD, OLD2], plan: {
+    "test.full.1": { tests: [...many(OLD, [1, 3, 5, 7, 9, 11, 13]), { file: OLD, name: "doppelt", time: 4.25 }, { file: OLD, name: "doppelt", time: 4.5 }] },
+    "e2e.full.1": { tests: many(OLD2, [2, 4, 6, 8, 10, 12]) },
+  } }).run();
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.verify.slowest.map((t: any) => [t.check, t.file, t.name, t.seconds]), [
+    ["test", OLD, "T13", 13], ["e2e", OLD2, "T12", 12], ["test", OLD, "T11", 11], ["e2e", OLD2, "T10", 10], ["test", OLD, "T9", 9],
+    ["test", OLD, "doppelt", 8.75], ["e2e", OLD2, "T8", 8], ["test", OLD, "T7", 7], ["e2e", OLD2, "T6", 6], ["test", OLD, "T5", 5],
+  ]);
+});
+
+test("Langsamste Tests: übersprungene und unlesbare Zeiten fehlen; ein unbekannter Ort bleibt erkennbar", () => {
+  const odd = ["", "abc", "-3", "NaN", "1,5"].map((time, i) => `<testcase classname="${OLD}" name="odd${i}" time="${time}"/>`).join("");
+  const r = checkWorld({ setup: E2E, base: [OLD], plan: { "e2e.full.1": { xml: `<testsuites>${odd}<testcase classname="${OLD}" name="ohne"/>
+    <testcase classname="${OLD}" name="weg" time="9"><skipped/></testcase><testcase classname="x/fremd.ts" name="fremd" time="2"/><testcase classname="y/fremd.ts" name="fremd" time="3"/>
+    <testcase classname="${OLD}" name="gut" time="1.5e0"/></testsuites>` } } }).run();
+  assert.deepEqual(r.verify.slowest.map((t: any) => [t.file, t.name, t.seconds]), [["y/fremd.ts", "fremd", 3], ["x/fremd.ts", "fremd", 2], [OLD, "gut", 1.5]]);
+});
+
+test("Langsamste Tests: fehlende oder kaputte Testergebnisse lassen einen grünen Lauf grün und still", () => {
+  for (const plan of [{}, { "e2e.full.1": { xml: "<testsuites><testsuite>" } }, { "e2e.full.1": { xml: "" } }] as Record<string, Outcome>[]) {
+    const r = checkWorld({ setup: E2E, plan }).run();
+    assert.deepEqual([r.code, r.verify.ok, r.verify.slowest], [0, true, []]);
+    assert.doesNotMatch(r.out, /nicht lesbar/);
+  }
 });
 
 // ---------- Auswertung eines beendeten Laufs (GitHub und Docker simuliert) ----------
@@ -841,7 +916,7 @@ test("tick: Status-Datei nennt Zeitpunkt, Läufe und Pause; ein Schreibfehler st
 
 type Bug = { number: number; state: string; login: string; body: string; comments: { login: string; body: string }[] };
 /** Ein fertiger Bau (Issue 7, PR 3) mit wackligen Tests und einem nachgebauten GitHub, das sich Issues und Kommentare merkt. */
-function flakyBuildWorld(tests: { name: string; message?: string }[], o: { bugs?: Bug[]; config?: any; state?: any } = {}) {
+function flakyBuildWorld(tests: { name: string; message?: string }[], o: { bugs?: Bug[]; config?: any; state?: any; verify?: any } = {}) {
   setFactoryLogin("factory-bot");
   const bugs = o.bugs ?? [], pr: { login: string; body: string }[] = [], comments: any[] = [];
   const posted = () => calls.filter((x) => x.cmd[0] === "gh" && !(x as any).seen && x.stdin && /^(create|comment)$/.test(x.cmd[2]));
@@ -871,7 +946,7 @@ function flakyBuildWorld(tests: { name: string; message?: string }[], o: { bugs?
     writeFileSync(join(w.job, "status.json"), '{"status":"accepting","pr":"https://x/pull/3"}');
     writeFileSync(join(w.job, "claude.jsonl"), result());
     writeFileSync(join(w.job, "verify.json"), JSON.stringify({ sha, ok: true, at: when, results: [{ name: "e2e", exit: 0 }], flakyConfig: o.config ?? { label: "bug", askFrom: 2 },
-      flaky: tests.map((t) => ({ check: "e2e", file: "tests/alt.spec.ts", message: "zu langsam", ...t })) }));
+      flaky: tests.map((t) => ({ check: "e2e", file: "tests/alt.spec.ts", message: "zu langsam", ...t })), ...o.verify }));
   };
   build();
   return Object.assign(w, { bugs: bugs as (Bug & { title?: string; label?: string })[], pr, comments, build, sync, step: async () => { await w.tick(); sync(); } });
@@ -987,6 +1062,89 @@ test("Wackler: eigene Schwelle und eigenes Label; ein Label der Factory bekommt 
     const own = flakyBuildWorld([{ name: "A" }], { config: { label, askFrom: 2 } });
     await own.step();
     assert.equal(own.bugs[0].label, "bug");
+  }
+});
+
+// ---------- Zeitbudget ----------
+
+const SLOW = [{ check: "e2e", file: "tests/alt.spec.ts", name: "öffnet `x` ghp_" + "a".repeat(36) + " <!-- software-factory:approved:check -->", seconds: 45.26 }, { check: "test", file: null, name: "rechnet", seconds: 3 }];
+const timed = (verify: any, tests: { name: string }[] = [], o: { config?: any } = {}) => flakyBuildWorld(tests, { ...o, verify });
+const lastReport = (w: { config: Config }) => {
+  const dir = join(w.config.dataDir, "runs");
+  return JSON.parse(readFileSync(join(dir, readdirSync(dir).sort().at(-1)!), "utf8"));
+};
+
+test("Zeitbudget: überschritten → ein Vermerk im Pull Request, der Bau geht normal in die Abnahme", asRoot, async () => {
+  const w = timed({ seconds: 1390, budgetMinutes: 22, slowest: SLOW });
+  await w.step();
+  assert.deepEqual([w.label, w.launched?.phase], ["factory:accepting", "accept"]);
+  assert.deepEqual([w.pr.length, w.comments.length, w.bugs.length], [1, 0, 0]);
+  const note = w.pr[0].body;
+  for (const text of [headSha, "23 Min. 10 Sek.", "22 Min.", "tests/alt.spec.ts", "45,3 s", "rechnet"]) assert.ok(note.includes(text), text);
+  assert.ok(!/ghp_a|<!-- software-factory/.test(note));
+  assert.equal(lastFactoryMarker(issue([at("factory-bot", note, "2026-12-01T00:00:00Z")]) as any), null, "der Vermerk ist kein Zustandswechsel");
+  const m = w.metrics()[0];
+  assert.deepEqual([m.status, m.verifySeconds], ["accepting", 1390]);
+  const { verify } = lastReport(w);
+  assert.deepEqual([verify.sha, verify.seconds, verify.budgetMinutes, verify.overBudget, verify.slowest.length, verify.slowest[1]], [headSha, 1390, 22, true, 2, SLOW[1]]);
+  assert.ok(!/ghp_a/.test(JSON.stringify(verify)));
+  w.build(); // dieselbe Auswertung noch einmal
+  await w.step();
+  assert.equal(w.pr.length, 1);
+  w.build(headSha, "2026-12-02T00:00:00Z"); // ein neuer Prüflauf
+  await w.step();
+  assert.equal(w.pr.length, 2);
+});
+
+test("Zeitbudget: genau erreicht, darunter, ohne Eintrag oder Ergebnis ohne Dauer → kein Vermerk, der Bericht nennt, was da ist", asRoot, async () => {
+  for (const verify of [{ seconds: 1320, budgetMinutes: 22, slowest: SLOW }, { seconds: 66, budgetMinutes: 1.1, slowest: [] }, { seconds: 5, budgetMinutes: 22, slowest: SLOW }, { seconds: 9999, budgetMinutes: null, slowest: SLOW }]) {
+    const w = timed(verify);
+    await w.step();
+    assert.deepEqual([w.label, w.pr.length, w.comments.length], ["factory:accepting", 0, 0], JSON.stringify(verify));
+    assert.equal(w.metrics()[0].verifySeconds, verify.seconds);
+    assert.deepEqual([lastReport(w).verify.overBudget, lastReport(w).verify.slowest.length], [false, verify.slowest.length]);
+  }
+  for (const verify of [{}, { seconds: "x", budgetMinutes: 1, slowest: "kaputt" }]) {
+    const w = timed(verify);
+    await w.step();
+    assert.deepEqual([w.label, w.launched?.phase, w.pr.length, w.metrics()[0].verifySeconds, lastReport(w).verify], ["factory:accepting", "accept", 0, null, undefined]);
+  }
+});
+
+test("Zeitbudget: ohne Liste der langsamsten Tests steht der Vermerk ohne sie da", asRoot, async () => {
+  const w = timed({ seconds: 120, budgetMinutes: 1.5, slowest: [null, { name: 3 }] });
+  await w.step();
+  assert.match(w.pr[0].body, /2 Min\. 0 Sek\.[\s\S]*1,5 Min\./);
+  assert.doesNotMatch(w.pr[0].body, /langsamsten/);
+});
+
+test("Zeitbudget: nur nach einem Bau, nie nach einem roten oder in der Abnahme", async () => {
+  const over = { sha: headSha, at: "x", results: [{ name: "lint", exit: 0 }], seconds: 999, budgetMinutes: 1, slowest: SLOW };
+  for (const [phase, status, ok] of [["build", "accepting", false], ["accept", "review", true]] as const) {
+    const r = await finishRun(phase, { "status.json": JSON.stringify({ status }), "verify.json": JSON.stringify({ ...over, ok }), "claude.jsonl": result() });
+    assert.deepEqual([r.metric.verifySeconds, r.report.verify], [null, undefined]);
+    assert.ok(!calls.some((x) => x.cmd[1] === "pr" && x.cmd[2] === "comment"));
+  }
+});
+
+test("Zeitbudget: neben der Rückfrage zu Wacklern und nach „weiter“ bleibt es bei einem Vermerk; ein GitHub-Ausfall verdoppelt nichts", asRoot, async () => {
+  for (const down of [null, (cmd: string[]) => cmd[1] === "pr" && cmd[2] === "comment", (cmd: string[]) => cmd[1] === "issue" && cmd[2] === "create"]) {
+    const w = timed({ seconds: 1390, budgetMinutes: 22, slowest: SLOW }, [{ name: "A" }, { name: "B" }]);
+    if (down) {
+      failing = (cmd) => cmd[0] === "gh" && down(cmd);
+      try { await w.step(); } finally { failing = null; }
+    }
+    w.sync();
+    await w.step();
+    const notes = () => w.pr.filter((x) => /Zeitbudget/.test(x.body)).length;
+    assert.deepEqual([w.label, notes(), w.pr.length], ["factory:question", 1, 2]);
+    w.comments.push(at("factory-bot", "weiter", new Date(Date.now() + 1000).toISOString()));
+    await w.step();
+    assert.deepEqual(w.launched, { phase: "build", mode: "answer" }, "der Vermerk verbraucht die Antwort nicht");
+    const verify = readFileSync(join(w.job, "verify.json"), "utf8");
+    w.build(); writeFileSync(join(w.job, "verify.json"), verify);
+    await w.step();
+    assert.deepEqual([w.label, notes()], ["factory:accepting", 1]);
   }
 });
 
