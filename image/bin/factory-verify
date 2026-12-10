@@ -4,9 +4,16 @@
 # Der Runner akzeptiert einen Bau nur, wenn verify.json grün ist und zum gepushten Commit passt.
 #
 #   factory-verify            (im Repo-Ordner aufrufen, ohne uncommittete Änderungen)
+#   factory-verify --targeted nach Rot: nur die zuletzt roten und die im Branch neuen oder geänderten Testdateien, dazu
+#                             alle Checks ohne Wiederhol-Befehl. Braucht "retest" in .factory/setup.json und ersetzt nie den
+#                             vollen Lauf: verify.json bleibt unberührt, Ausgaben liegen unter /work/verify-targeted-logs/.
 set -uo pipefail
 
+MAX_FULL_RUNS=3
+TARGETED=0
+if [ "${1:-}" = "--targeted" ]; then TARGETED=1; shift; fi
 WORKDIR="${FACTORY_WORK:-/work}"
+TOOLS="$(dirname "$(readlink -f "$0")")"
 cd "${1:-$WORKDIR/repo}"
 if [ -n "$(git status --porcelain)" ]; then
   echo "Es gibt uncommittete Änderungen. Erst committen und pushen, dann prüfen." >&2
@@ -22,24 +29,107 @@ if ! CHECKS=$(jq -er '.checks | select(type == "object") | to_entries | map(sele
   echo ".factory/setup.json ist ungültig oder enthält keine Checks (\"checks\": {\"name\": \"befehl\"}). Ohne Checks gilt nichts als geprüft." >&2
   exit 2
 fi
+# Freiwillige Einträge: fehlen dürfen sie, falsch sein nicht
+if ! WRONG=$(jq -r '. as $s |
+    if has("retest") | not then empty
+    elif (.retest | type) != "object" then "\"retest\" muss je Check einen Befehl nennen ({\"<check>\": \"<befehl>\"})."
+    else .retest | to_entries[] | .key as $k |
+      if (.value | type) != "string" or (.value | test("\\S") | not) then "retest.\($k) muss ein Befehl (Text) sein."
+      elif ($s.checks[$k] | type) != "string" or $s.checks[$k] == "" then "retest.\($k): Unter \"checks\" gibt es keinen Check mit diesem Namen."
+      else empty end
+    end' .factory/setup.json 2>&1) || [ -n "$WRONG" ]; then
+  echo ".factory/setup.json ist ungültig: $WRONG" >&2
+  exit 2
+fi
+
+RETEST_ON=$(jq -r '(.retest // {}) | length > 0' .factory/setup.json)
+retest_of() { jq -r --arg n "$1" '.retest[$n] // empty' .factory/setup.json; }
+safe_name() { printf "%s" "$1" | tr -c 'A-Za-z0-9_-' '_'; }
+# Einen Befehl ausführen: <befehl> <log> [<ordner für Testergebnisse>] [<datei mit Testdateien>]
+run_cmd() {
+  local -a vars=()
+  if [ -n "${3:-}" ]; then rm -rf "$3"; mkdir -p "$3"; vars+=("FACTORY_TEST_RESULTS=$3"); fi
+  if [ -n "${4:-}" ]; then vars+=("FACTORY_TEST_FILES=$4"); fi
+  env "${vars[@]}" bash -lc "$1" </dev/null >"$2" 2>&1
+}
+# Im Branch neue oder geänderte Dateien gegenüber der Abzweigung vom Standard-Branch
+changed_files() {
+  local branch="${FACTORY_DEFAULT_BRANCH:-}" base
+  [ -n "$branch" ] || branch=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD | sed 's|^origin/||')
+  base=$(git merge-base HEAD "origin/${branch:-main}" 2>/dev/null) || return 1
+  git -c core.quotePath=false diff --name-only --no-renames --diff-filter=d "$base" HEAD
+}
+RESULTDIR="$WORKDIR/test-results"
+RED_FILE="$WORKDIR/verify-red.json" # rote Testdateien des letzten vollen Laufs, je Check
+
+if [ $TARGETED -eq 1 ]; then
+  if [ "$RETEST_ON" != "true" ]; then
+    echo "factory-verify --targeted ist in diesem Projekt nicht eingerichtet (\"retest\" in .factory/setup.json). Prüfe die roten Tests von Hand, dann factory-verify." >&2
+    exit 2
+  fi
+  if ! CHANGED=$(changed_files); then
+    echo "Der Standard-Branch ist nicht bekannt (git fetch origin), darum ist unklar, welche Tests dieser Branch ändert." >&2
+    exit 2
+  fi
+  [ -s "$RED_FILE" ] || echo '{}' > "$RED_FILE"
+  LOGDIR="$WORKDIR/verify-targeted-logs"
+  rm -rf "$LOGDIR"; mkdir -p "$LOGDIR"
+  # Testdateien erkennt die Factory am Namen; was nicht zu ihm gehört, übergeht der Wiederhol-Befehl
+  LIST="$WORKDIR/verify-files.txt"
+  { grep -E '(^|/)(test_[^/]*|[^/]*[._-](test|spec))\.[A-Za-z]+$' <<<"$CHANGED"; jq -r '.[].files[]' "$RED_FILE"; } | sort -u |
+    while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done > "$LIST"
+  echo "Testdateien (zuletzt rot oder im Branch neu oder geändert):"; sed 's/^/  /' "$LIST"
+  FAILED=0
+  while IFS=$'\t' read -r NAME CMD; do
+    [ -z "$NAME" ] && continue
+    KEY=$(safe_name "$NAME"); LOG="$LOGDIR/$KEY.log"
+    RETEST=$(retest_of "$NAME")
+    if [ -z "$RETEST" ]; then echo "▶ $NAME (ganz): $CMD"; run_cmd "$CMD" "$LOG"
+    elif jq -e --arg n "$NAME" '.[$n].complete == false' "$RED_FILE" >/dev/null; then
+      echo "▶ $NAME (ganz, weil unklar ist, welche Tests rot waren): $CMD"; run_cmd "$CMD" "$LOG" "$RESULTDIR/$KEY.gezielt"
+    elif [ ! -s "$LIST" ]; then echo "▶ $NAME: keine Testdateien zu prüfen"; continue
+    else echo "▶ $NAME (gezielt): $RETEST"; run_cmd "$RETEST" "$LOG" "$RESULTDIR/$KEY.gezielt" "$LIST"; fi
+    CODE=$?
+    if [ $CODE -eq 0 ]; then echo "  ✓ bestanden"; else echo "  ✗ fehlgeschlagen (Exit $CODE), volle Ausgabe: $LOG"; tail -n 25 "$LOG"; FAILED=1; fi
+  done <<< "$CHECKS"
+  echo
+  [ $FAILED -eq 0 ] && echo "Gezielter Lauf grün. Das ist kein gültiger Prüflauf: Jetzt pushen und factory-verify starten." || echo "Gezielter Lauf rot. Das ist kein gültiger Prüflauf."
+  exit $FAILED
+fi
+
+# Volle Läufe zählen. Die Grenze gilt nur im Bau und nur, wo es den gezielten Lauf gibt.
+RUNS=$(cat "$WORKDIR/verify-runs" 2>/dev/null); case "$RUNS" in ''|*[!0-9]*) RUNS=0 ;; esac
+if [ "$RETEST_ON" = "true" ] && [ "${PHASE:-build}" = "build" ] && [ "$RUNS" -ge $MAX_FULL_RUNS ]; then
+  echo "Abgelehnt: In diesem Bau-Lauf gab es schon drei volle Läufe, mehr sind nicht erlaubt. Melde factory-report failed \"<was nicht grün wird und warum>\" und beende die Arbeit." >&2
+  exit 2
+fi
+echo $((RUNS + 1)) > "$WORKDIR/verify-runs"
 
 SHA=$(git rev-parse HEAD)
 # Volle Ausgabe je Check: verify.json und die Konsole zeigen nur die letzten 25 Zeilen. Ohne Datei müsste der Bau
 # rote Browser-Tests ein zweites Mal laufen lassen, nur um zu sehen, welcher Test rot war.
 LOGDIR="$WORKDIR/verify-logs"
-rm -rf "$LOGDIR"; mkdir -p "$LOGDIR"
-RESULTS="[]"; FAILED=0
+rm -rf "$LOGDIR" "$RESULTDIR"; mkdir -p "$LOGDIR"
+RESULTS="[]"; FAILED=0; RED="{}"
 MD="| Check | Befehl | Ergebnis |\n|---|---|---|\n"
 while IFS=$'\t' read -r NAME CMD; do
   [ -z "$NAME" ] && continue
   echo "▶ $NAME: $CMD"
-  LOG="$LOGDIR/$(printf "%s" "$NAME" | tr -c 'A-Za-z0-9_-' '_').log"
-  bash -lc "$CMD" </dev/null >"$LOG" 2>&1; CODE=$?
+  KEY=$(safe_name "$NAME")
+  LOG="$LOGDIR/$KEY.log"
+  RETEST=$(retest_of "$NAME")
+  run_cmd "$CMD" "$LOG" ${RETEST:+"$RESULTDIR/$KEY"}; CODE=$?
   TAIL=$(tail -n 25 "$LOG")
   if [ $CODE -eq 0 ]; then echo "  ✓ bestanden"; ICON="✅"; else echo "  ✗ fehlgeschlagen (Exit $CODE), volle Ausgabe: $LOG"; printf "%s\n" "$TAIL"; ICON="❌ Exit $CODE"; FAILED=1; fi
+  if [ $CODE -ne 0 ] && [ -n "$RETEST" ]; then
+    # Welche Testdateien waren rot? complete: Alle roten Tests sind bekannt und ihre Dateien eindeutig
+    "$TOOLS/factory-junit" "$RESULTDIR/$KEY" > "$RESULTDIR/$KEY.json" || echo '{"red":[]}' > "$RESULTDIR/$KEY.json"
+    RED=$(jq --arg n "$NAME" --slurpfile r "$RESULTDIR/$KEY.json" '.[$n] = ($r[0].red | {files: (map(.file // empty) | unique), complete: (length > 0 and all(.file != null))})' <<<"$RED")
+  fi
   MD+="| $NAME | \`$CMD\` | $ICON |\n"
   RESULTS=$(jq --arg n "$NAME" --arg c "$CMD" --argjson e $CODE --arg t "$TAIL" --arg l "$LOG" '. + [{name:$n, cmd:$c, exit:$e, tail:$t, log:$l}]' <<<"$RESULTS")
 done <<< "$CHECKS"
+printf '%s\n' "$RED" > "$RED_FILE"
 
 jq -n --arg sha "$SHA" --argjson r "$RESULTS" --argjson ok $([ $FAILED -eq 0 ] && echo true || echo false) \
   '{sha:$sha, ok:$ok, results:$r, at:(now|todate)}' > "$WORKDIR/verify.json"

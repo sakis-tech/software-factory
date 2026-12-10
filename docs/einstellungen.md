@@ -72,6 +72,14 @@ Die Factory liest die Datei im Ziel-Repo in jedem Lauf. `/init` legt sie passend
 - `preview`: Start der App in der Vorschau. Ohne Angabe: `npm run build && npm run start -- -p $PORT -H 0.0.0.0`.
 - `previewPort` (optional): Port, auf dem die App in der Vorschau läuft, ganze Zahl von 1 bis 65535. Ohne Eintrag `3000`. Die App bekommt ihn als Umgebungsvariable `PORT`. Ein ungültiger Wert (Text, Kommazahl, außerhalb des Bereichs) startet für diesen Stand keine Vorschau; im Log steht `preview:bad-port` mit Feld und Wert. Die Vorschau-Adresse für Menschen ändert sich nicht.
 - `checks`: Pflicht-Checks, die `factory-verify` ausführt. Ein Bau zählt nur, wenn alle grün sind.
+- `retest` (optional): je Check-Name ein Befehl, der nur bestimmte Testdateien prüft, z. B. `"retest": { "test": "node scripts/retest.mjs vitest" }`. Damit gibt es den gezielten Lauf nach Rot ([Funktionsweise](funktionsweise.md#wenn-der-prüflauf-rot-ist)). Ohne Eintrag laufen volle Prüfläufe wie immer. Ein ungültiger Eintrag (kein Text, leer, kein Check mit diesem Namen) gibt eine Meldung, und nichts gilt als geprüft.
+
+**Vertrag für `retest`.** Checks mit einem `retest`-Eintrag und die Wiederhol-Befehle selbst bekommen Umgebungsvariablen:
+
+- `FACTORY_TEST_RESULTS`: leerer Ordner, in den der Befehl seine Testergebnisse als JUnit-XML schreibt (beliebig viele `.xml`-Dateien). Ist die Variable nicht gesetzt, soll sich im Projekt nichts ändern.
+- `FACTORY_TEST_FILES` (nur Wiederhol-Befehle): Datei mit den zu prüfenden Testdateien, eine je Zeile, relativ zum Repo. Der Befehl übergeht Dateien, die nicht zu ihm gehören, und endet grün, wenn keine übrig bleibt.
+
+Ein Test ist durch Datei und Namen bestimmt. Die Datei steht im JUnit-XML als `file` oder `classname` des Testfalls (oder als Name der Suite) und muss genau zu einer Datei im Repo passen. Im Branch geänderte Testdateien erkennt die Factory am Namen (`….test.…`, `….spec.…`, `…_test.…`, `test_…`).
 
 Braucht der Stack eine andere Laufzeit als Node oder Python, ergänzt `/init` eine `.factory/Dockerfile`, die auf dem Factory-Image aufbaut.
 

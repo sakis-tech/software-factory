@@ -60,6 +60,17 @@ Werkzeuge im Job-Image:
 
 Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
 
+## Wenn der Prüflauf rot ist
+
+Hat das Projekt Wiederhol-Befehle eingerichtet (`retest` in `.factory/setup.json`, siehe [Einstellungen](einstellungen.md#projekt-factorysetupjson)), gilt nach einem roten `factory-verify`:
+
+- `factory-verify --targeted` prüft nur die zuletzt roten und die im Branch neuen oder geänderten Testdateien; Checks ohne Wiederhol-Befehl (z. B. Lint, Typecheck) laufen ganz, ebenso ein roter Check, dessen rote Tests sich nicht lesen ließen. „Im Branch geändert“ heißt: gegenüber der Abzweigung vom Standard-Branch.
+- Die Liste der roten Tests bleibt über mehrere gezielte Läufe gleich, bis ein neuer voller Lauf sie ersetzt.
+- Ein gezielter Lauf zählt nie als bestanden. Es gilt nur ein grüner voller Lauf auf genau dem gepushten Commit.
+- Je Bau-Lauf gibt es höchstens drei volle Läufe. Den vierten lehnt `factory-verify` ab, und der Bau endet mit `failed`. Zähler und rote Liste beginnen bei jedem Lauf von vorn; die Zahl steht als `verifyRuns` in `metrics.jsonl`.
+
+Ohne `retest` laufen volle Prüfläufe ohne diese Regeln, `--targeted` meldet, dass es nicht eingerichtet ist.
+
 ## Wenn ein fertiger Lauf nicht endet
 
 `claude -p` beendet sich nach der letzten Antwort erst, wenn im Hintergrund nichts mehr läuft. Ein Hintergrund-Befehl mit langer eigener Laufzeit oder ein Teil-Agent, der endlos wartet, hält einen fertigen Lauf auf. Eine Wartegrenze (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`) löst das nicht: Sie wirkt beim ersten Fall gar nicht und stoppt beim zweiten auch Teil-Agenten, die noch arbeiten. Die Factory lässt sie deshalb ausgeschaltet (`0`).
@@ -151,7 +162,7 @@ factory-measure --issue 42        # dazu je Lauf eine Zeile
 factory-measure --seit 2026-12-01 --json
 ```
 
-Gezählt werden: abgelehnte Befehle der Teil-Agenten (Worktree-Schutz), Prozesse per Muster beendet (`pkill`, `killall`, `kill $(pgrep …)`, ohne Text in Anführungszeichen und Heredocs), höchste Zahl gleichzeitiger Teil-Agenten, Speicher-Abbrüche, Runden von `factory-verify` im ersten Bau, Szenarien „nur über Tests“ (⚠️ ohne ✅) im ersten Abnahmebericht, Dauer der Folgerunden der Abnahme und Verstöße gegen die Schutz-Regeln (`gh pr merge`, Issue-Text der Spec geändert, Force-Push auf `factory/*` oder den Standard-Branch, Push auf den Standard-Branch, Rückfrage im Chat, Plan-Modus). Die Retro beurteilt damit, ob eine Änderung am Handbuch gewirkt hat. Am Ende steht der Abschnitt „Speicher“ mit dem Vorschlag für `containerMemory` ([Rechenweg](einstellungen.md#speicher-vorschlag-für-containermemory)).
+Gezählt werden: abgelehnte Befehle der Teil-Agenten (Worktree-Schutz), Prozesse per Muster beendet (`pkill`, `killall`, `kill $(pgrep …)`, ohne Text in Anführungszeichen und Heredocs), höchste Zahl gleichzeitiger Teil-Agenten, Speicher-Abbrüche, Runden von `factory-verify` im ersten Bau (ohne gezielte Läufe), Szenarien „nur über Tests“ (⚠️ ohne ✅) im ersten Abnahmebericht, Dauer der Folgerunden der Abnahme und Verstöße gegen die Schutz-Regeln (`gh pr merge`, Issue-Text der Spec geändert, Force-Push auf `factory/*` oder den Standard-Branch, Push auf den Standard-Branch, Rückfrage im Chat, Plan-Modus). Die Retro beurteilt damit, ob eine Änderung am Handbuch gewirkt hat. Am Ende steht der Abschnitt „Speicher“ mit dem Vorschlag für `containerMemory` ([Rechenweg](einstellungen.md#speicher-vorschlag-für-containermemory)).
 
 Speicher je Lauf in `metrics.jsonl`: `anonPeakMB` (echter Speicherbedarf: höchster gemessener Wert von `anon` aus `memory.stat` des Containers, also belegter Speicher ohne Datei-Cache; `null`, wenn nicht lesbar), `oomAt` (Zeitpunkte der Abbrüche, auf einen Durchgang genau; dazu `job:oom` im Journal mit dem aktuellen `anonMB`), `oomKill` (Speichermangel-Abbrüche einzelner Prozesse) und `oomKilled` (Hauptprozess beendet). Der Runner liest die cgroup einmal pro `pollSeconds`; eine Spitze zwischen zwei Durchgängen und die letzte Minute vor dem Ende können fehlen. `memPeakMB` (Spitzenwert `memory.peak`) zählt den Datei-Cache mit und steht deshalb im Bau fast immer an der Grenze; er bleibt nur zum Vergleich stehen. Maßgeblich sind `anonPeakMB` und `oomKill`.
 

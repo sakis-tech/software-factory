@@ -227,6 +227,115 @@ test("factory-verify: grün nur, wenn alle Checks bestehen", () => {
   assert.equal(bad.verify.ok, false);
 });
 
+// Wegwerf-Repo für Checks und Wiederhol-Befehle. `plan` sagt, wie der n-te Aufruf endet: `<check>.<full|retest>.<n>`.
+type Outcome = { code?: number; tests?: { file: string; name: string; red?: boolean }[]; xml?: string };
+function checkWorld(o: { setup: any; base?: string[]; branch?: string[]; plan?: Record<string, Outcome>; env?: Record<string, string> }) {
+  const work = tmp(), repo = join(work, "repo"), planDir = join(work, "plan");
+  for (const d of [join(repo, ".factory"), planDir]) mkdirSync(d, { recursive: true });
+  writeFileSync(join(work, "check.sh"), `key="$1.$2"
+n=$(( $(cat "$FACTORY_WORK/plan/$key.n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FACTORY_WORK/plan/$key.n"
+echo "$key results=\${FACTORY_TEST_RESULTS:+ja} files=$([ -n "\${FACTORY_TEST_FILES:-}" ] && sort "$FACTORY_TEST_FILES" | paste -sd, -)" >> "$FACTORY_WORK/calls"
+[ -f "$FACTORY_WORK/plan/$key.$n.xml" ] && [ -n "\${FACTORY_TEST_RESULTS:-}" ] && cp "$FACTORY_WORK/plan/$key.$n.xml" "$FACTORY_TEST_RESULTS/r.xml"
+exit $(cat "$FACTORY_WORK/plan/$key.$n.code" 2>/dev/null || echo 0)
+`);
+  for (const [key, p] of Object.entries(o.plan ?? {})) {
+    if (p.code) writeFileSync(join(planDir, `${key}.code`), String(p.code));
+    const xml = p.xml ?? (p.tests && `<?xml version="1.0"?>\n<testsuites><testsuite name="s">${p.tests.map((t) =>
+      `<testcase classname="${t.file}" name="${t.name}">${t.red ? `<failure message="erwartet 1 &amp; bekam 2"><![CDATA[Zeile <3>]]></failure>` : ""}</testcase>`).join("")}</testsuite></testsuites>`);
+    if (xml) writeFileSync(join(planDir, `${key}.xml`), xml);
+  }
+  const git = (...a: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdio: "pipe", encoding: "utf8" }).trim();
+  const put = (f: string, text: string) => { mkdirSync(join(repo, f, ".."), { recursive: true }); writeFileSync(join(repo, f), text); };
+  const commit = (files: string[], text: string) => { for (const f of files) put(f, text); git("add", "-A"); git("commit", "-qm", text, "--allow-empty"); };
+  git("init", "-q");
+  writeFileSync(join(repo, ".factory", "setup.json"), JSON.stringify(o.setup));
+  commit(o.base ?? [], "alt");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  commit(o.branch ?? [], "neu");
+  const read = (f: string) => { try { return readFileSync(join(work, f), "utf8"); } catch { return null; } };
+  return {
+    work, commit, head: () => git("rev-parse", "HEAD"),
+    run: (...args: string[]) => {
+      const r = spawnSync("bash", [VERIFY, ...args], { env: { ...process.env, FACTORY_WORK: work, FACTORY_DEFAULT_BRANCH: "main", FACTORY_LABEL: "factory", PHASE: "build", ...o.env }, encoding: "utf8" });
+      return { code: r.status, out: r.stdout + r.stderr, verify: JSON.parse(read("verify.json") ?? "null"), md: read("verify.md") ?? "" };
+    },
+    calls: () => (read("calls") ?? "").split("\n").filter(Boolean),
+    runs: () => read("verify-runs")?.trim() ?? null,
+  };
+}
+const script = (name: string, mode: "full" | "retest") => `bash $FACTORY_WORK/check.sh ${name} ${mode}`;
+const E2E = { checks: { lint: script("lint", "full"), e2e: script("e2e", "full") }, retest: { e2e: script("e2e", "retest") } };
+const OLD = "tests/alt.spec.ts", OLD2 = "tests/alt2.spec.ts", NEW = "tests/neu.spec.ts";
+
+test("factory-verify ohne retest: keine Test-Ergebnisse angefordert, beliebig viele volle Läufe, --targeted ist nicht eingerichtet", () => {
+  const w = checkWorld({ setup: { checks: E2E.checks }, plan: { "e2e.full.1": { code: 1 } } });
+  assert.deepEqual([1, 2, 3, 4].map(() => w.run().code), [1, 0, 0, 0]);
+  assert.deepEqual(w.calls().slice(0, 2), ["lint.full results= files=", "e2e.full results= files="]);
+  assert.equal(w.runs(), "4");
+  const r = w.run("--targeted");
+  assert.equal(r.code, 2);
+  assert.match(r.out, /nicht eingerichtet/);
+});
+
+test("factory-verify --targeted: rote und im Branch geänderte Testdateien, Checks ohne Wiederhol-Befehl ganz, nie ein gültiges Ergebnis", () => {
+  const w = checkWorld({ setup: E2E, base: [OLD, OLD2, "src/a.ts"], branch: [NEW, "src/a.ts"],
+    plan: { "e2e.full.1": { code: 1, tests: [{ file: OLD, name: "A", red: true }, { file: OLD2, name: "B" }] }, "e2e.retest.1": { code: 1, tests: [{ file: OLD, name: "A", red: true }] } } });
+  const full = w.run();
+  assert.equal(full.code, 1);
+  const before = w.calls().length;
+  const red = w.run("--targeted");
+  assert.equal(red.code, 1);
+  w.commit(["src/a.ts"], "fix");
+  const green = w.run("--targeted"); // dieselbe rote Ausgangsliste
+  assert.equal(green.code, 0);
+  const files = `e2e.retest results=ja files=${OLD},${NEW}`;
+  assert.deepEqual(w.calls().slice(before).filter((c) => c.startsWith("e2e.retest")).slice(-2), [files, files]);
+  assert.ok(w.calls().slice(before).filter((c) => c.startsWith("lint.full")).length >= 2);
+  assert.ok(!w.calls().slice(before).some((c) => c.startsWith("e2e.full")));
+  assert.deepEqual(green.verify, full.verify);
+  assert.match(green.out, /kein gültiger Prüflauf/);
+  // Ein neuer voller Lauf ersetzt die Liste
+  assert.equal(w.run().code, 0);
+  w.run("--targeted");
+  assert.equal(w.calls().at(-1), `e2e.retest results=ja files=${NEW}`);
+});
+
+test("factory-verify --targeted: ein roter Check ohne lesbare Testergebnisse läuft ganz; ohne Testdateien läuft nichts", () => {
+  const w = checkWorld({ setup: E2E, base: [OLD], plan: { "e2e.full.1": { code: 1, xml: "<testsuites><testsuite>" } } });
+  w.run();
+  w.run("--targeted");
+  assert.equal(w.calls().at(-1), "e2e.full results=ja files=");
+  const none = checkWorld({ setup: E2E, base: [OLD] });
+  const r = none.run("--targeted");
+  assert.equal(r.code, 0);
+  assert.deepEqual(none.calls(), ["lint.full results= files="]);
+});
+
+test("factory-verify: der vierte volle Lauf wird abgelehnt, das Ergebnis des dritten bleibt; in der Abnahme gilt keine Grenze", () => {
+  const plan = Object.fromEntries([1, 2, 3].map((n) => [`lint.full.${n}`, { code: 1 }]));
+  const w = checkWorld({ setup: E2E, plan });
+  for (let i = 0; i < 3; i++) assert.equal(w.run().code, 1);
+  const r = w.run();
+  assert.equal(r.code, 2);
+  assert.match(r.out, /drei volle Läufe.*factory-report failed/s);
+  assert.equal(r.verify.ok, false);
+  assert.equal(w.runs(), "3");
+  assert.equal(w.run("--targeted").code, 0);
+  const a = checkWorld({ setup: E2E, env: { PHASE: "accept" } });
+  assert.deepEqual([1, 2, 3, 4].map(() => a.run().code), [0, 0, 0, 0]);
+});
+
+test("factory-verify: ungültige freiwillige Einträge geben eine klare Meldung und prüfen nichts", () => {
+  for (const [extra, text] of [[{ retest: "x" }, /retest/], [{ retest: { e2e: "" } }, /retest\.e2e/], [{ retest: { fehlt: "true" } }, /retest\.fehlt.*Check/]] as const) {
+    for (const args of [[], ["--targeted"]]) {
+      const r = checkWorld({ setup: { checks: { e2e: "true" }, ...extra } }).run(...args);
+      assert.equal(r.code, 2, JSON.stringify(extra));
+      assert.match(r.out, text);
+      assert.equal(r.verify, null);
+    }
+  }
+});
+
 // ---------- Auswertung eines beendeten Laufs (GitHub und Docker simuliert) ----------
 
 import { finish, tick } from "./main.ts";
@@ -296,6 +405,14 @@ test("Bau mit grünen Checks auf dem gepushten Commit geht in die Abnahme", asyn
   assert.equal(r.metric.status, "accepting");
   assert.equal(r.failedComment, "");
 });
+
+test("Metriken: Zahl der vollen Prüfläufe je Bau, sonst leer", async () => {
+  const bau = await finishRun("build", { "status.json": '{"status":"question"}', "verify-runs": "2\n", "claude.jsonl": result() });
+  assert.equal(bau.metric.verifyRuns, 2);
+  const ohne = await finishRun("accept", { "status.json": '{"status":"review"}', "verify-runs": "2\n", "claude.jsonl": result() });
+  assert.equal(ohne.metric.verifyRuns, null);
+});
+
 
 test("Abnahme mit gemeldetem Erfolg, aber CLI-Fehler zählt nicht als bestanden", async () => {
   const r = await finishRun("accept", { "status.json": '{"status":"review"}', "claude.jsonl": result({ is_error: true }) }, 1);
@@ -609,6 +726,15 @@ test("tick: beendeter, noch nicht ausgewerteter Lauf wird nicht überschrieben",
   await w.tick();
   assert.equal(w.launched, null);
   assert.ok(w.exists);
+});
+
+test("tick: jeder neue Lauf beginnt mit leerem Zähler und leerer roter Liste für factory-verify", asRoot, async () => {
+  const w = world({ label: "factory:approved" });
+  w.exists = false;
+  for (const f of ["verify-runs", "verify-red.json"]) writeFileSync(join(w.job, f), "3");
+  await w.tick();
+  assert.equal(w.launched?.phase, "build");
+  for (const f of ["verify-runs", "verify-red.json"]) assert.ok(!existsSync(join(w.job, f)), f);
 });
 
 test("tick: Status-Datei nennt Zeitpunkt, Läufe und Pause; ein Schreibfehler stört nicht", async () => {

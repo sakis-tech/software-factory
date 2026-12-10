@@ -764,7 +764,8 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
     const built = readJobJson(join(dir, "verify.json"));
     if (built?.ok === true && typeof built.sha === "string") writeJobFile(join(dir, "verify-build.json"), JSON.stringify(built, null, 2));
   }
-  for (const f of ["status.json", "verify.json", "verify.md"]) rmSync(join(dir, f), { force: true });
+  // Zähler der vollen Prüfläufe und Liste der roten Tests (factory-verify) gelten je Lauf
+  for (const f of ["status.json", "verify.json", "verify.md", "verify-runs", "verify-red.json"]) rmSync(join(dir, f), { force: true });
   // Hinweise, die der Mensch während eines Laufs geschrieben hat, bekommt der nächste Prüf- oder Bau-Auftrag
   // ausdrücklich genannt. Die Abnahme handelt nicht nach ihnen, darum bleiben sie für den Bau danach „ungelesen“.
   const unread = phase === "accept" ? [] : unreadHumanComments(cfg, issue, getState(cfg, repo, issue.number).seenUntil);
@@ -1159,6 +1160,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
   // Erst jetzt festhalten: Wirft ein GitHub-Aufruf oben (z. B. GitHub nicht erreichbar), bleibt der Container
   // stehen und finish() läuft im nächsten Durchlauf erneut. Stünde das hier vorher, käme der Lauf doppelt in die Statistik.
   const memory = takeMemory(cfg, c);
+  const verifyRuns = c.phase === "build" ? Number.parseInt(readJobFile(join(dir, "verify-runs"), 100) ?? "", 10) || null : null;
   // Kurze Zusammenfassung des Laufs dauerhaft festhalten: Grundlage für /retro
   try {
     const runsDir = join(cfg.dataDir, "runs");
@@ -1176,7 +1178,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
   // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
-    status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null,
+    status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null, verifyRuns,
     turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, model: cfg.model, skillsRef: c.skillsRef ?? null,
     memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
   }) + "\n");

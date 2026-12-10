@@ -4,7 +4,7 @@ Die Factory steuert den Bau in festen Schritten, jeder Schritt ist ein eigener A
 
 - **Architektur:** `/mattpocock-skills:to-tickets` zerlegt die Spec in Sub-Issues (ohne Rückfrage an den Menschen).
 - **Umsetzung:** `/mattpocock-skills:implement-spec` setzt die Tickets auf `factory/<nummer>` um und öffnet einen Entwurfs-PR. Bei Rückgabe aus der Abnahme, Änderungswunsch oder neuem Versuch stattdessen `/mattpocock-skills:implement` mit den Befunden.
-- **Tests:** Abschluss mit `factory-verify`, PR-Text nach Skill `mattpocock-skills:pr` und Meldung `built`.
+- **Tests:** Abschluss mit `factory-verify` (nach Rot erst `factory-verify --targeted`), PR-Text nach Skill `mattpocock-skills:pr` und Meldung `built`.
 
 Die Factory meldet `architecture` und `implementing` selbst. Du meldest `done` am Ende von `/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec` und `/mattpocock-skills:implement`, im Abschluss erst `verifying` und am Ende `built`. `question` und `failed` meldest du, wann immer sie nötig sind.
 

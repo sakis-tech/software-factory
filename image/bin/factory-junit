@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// Liest die Testergebnisse eines Checks (JUnit-XML) für factory-verify.
+//
+//   factory-junit <ordner>     (im Repo-Ordner aufrufen)
+//
+// Ausgabe: {"red": [{file, name, message}], "green": [{file, name}]}. Ein Test ist durch Datei und Namen bestimmt und gilt
+// als rot, sobald einer seiner Einträge rot ist. `file` ist der Pfad im Repo oder null, wenn er nicht eindeutig ist.
+// Übersprungene Tests stehen in keiner Liste. Exit 1: keine Ergebnisse, oder eine Datei ist nicht lesbar.
+"use strict";
+const { execFileSync } = require("node:child_process");
+const { readdirSync, readFileSync } = require("node:fs");
+const { join, relative, isAbsolute } = require("node:path");
+
+const MAX_MESSAGE = 1000;
+const decode = (s) => s.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(lt|gt|amp|quot|apos));/gi, (all, hex, dec, name) => {
+  if (name) return { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" }[name.toLowerCase()];
+  try { return String.fromCodePoint(hex ? parseInt(hex, 16) : Number(dec)); } catch { return all; }
+});
+const printable = (s) => s.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+
+/** Alle Testfälle einer JUnit-Datei. Wirft, wenn das XML unvollständig oder kaputt ist. */
+function parse(xml) {
+  const token = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/gy;
+  const cases = [], stack = [];
+  let test = null, problem = null, root = null;
+  while (token.lastIndex < xml.length) {
+    const m = token.exec(xml);
+    if (!m) throw new Error("kein gültiges XML");
+    const [, cdata, close, tag, attrText, selfClosing, text] = m;
+    if (cdata !== undefined || text !== undefined) { if (problem) problem.text += cdata ?? decode(text); continue; }
+    if (!tag) continue;
+    const end = () => {
+      if (tag === "testcase") test = null;
+      if (tag === "failure" || tag === "error") problem = null;
+    };
+    if (close) { if (stack.pop()?.tag !== tag) throw new Error(`</${tag}> passt nicht`); end(); continue; }
+    if (!stack.length) { if (root) throw new Error("mehr als ein Wurzel-Element"); root = tag; }
+    const attr = {};
+    for (const [, k, dq, sq] of attrText.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attr[k] = decode(dq ?? sq);
+    if (tag === "testcase") {
+      const suite = stack.findLast((e) => e.tag === "testsuite")?.attr ?? {};
+      test = { name: attr.name ?? "", places: [attr.file, suite.file, attr.classname, suite.name].filter(Boolean), problems: [], skipped: false };
+      cases.push(test);
+    } else if (test && (tag === "failure" || tag === "error")) {
+      problem = { message: attr.message ?? "", text: "" };
+      test.problems.push(problem);
+    } else if (test && tag === "skipped") test.skipped = true;
+    if (selfClosing) end(); else stack.push({ tag, attr });
+  }
+  if (stack.length || !/^testsuites?$/.test(root ?? "")) throw new Error("kein vollständiges JUnit-XML");
+  return cases;
+}
+
+let tracked;
+/** Ort aus dem Ergebnis → Pfad im Repo, oder null, wenn keine oder mehrere Dateien passen. */
+function fileOf(places) {
+  tracked ??= execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1e8 }).split("\0").filter(Boolean);
+  for (const place of places) {
+    const path = (isAbsolute(place) ? relative(process.cwd(), place) : place).replace(/^\.\//, "");
+    const hits = tracked.filter((f) => f === path || (!isAbsolute(place) && f.endsWith(`/${path}`)));
+    if (hits.length) return hits.length === 1 ? hits[0] : null;
+  }
+  return null;
+}
+
+try {
+  const dir = process.argv[2];
+  const files = readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith(".xml"));
+  if (!files.length) throw new Error("keine Ergebnisse");
+  const known = new Map(), tests = new Map();
+  for (const c of files.flatMap((f) => parse(readFileSync(join(dir, f), "utf8").replace(/^﻿/, "")))) {
+    const where = c.places.join("\0");
+    if (!known.has(where)) known.set(where, fileOf(c.places));
+    const file = known.get(where), name = printable(c.name).trim(), key = `${file}\0${name}`;
+    const t = tests.get(key) ?? { file, name, red: false, green: false, message: "" };
+    if (c.problems.length) {
+      t.red = true;
+      t.message ||= printable(c.problems.map((p) => (p.text.includes(p.message) ? p.text : `${p.message}\n${p.text}`)).join("\n")).trim().slice(0, MAX_MESSAGE);
+    } else if (!c.skipped) t.green = true;
+    tests.set(key, t);
+  }
+  const all = [...tests.values()];
+  console.log(JSON.stringify({
+    red: all.filter((t) => t.red).map(({ file, name, message }) => ({ file, name, message })),
+    green: all.filter((t) => t.green && !t.red).map(({ file, name }) => ({ file, name })),
+  }));
+} catch (e) {
+  console.error(`Testergebnisse nicht lesbar: ${e.message}`);
+  process.exit(1);
+}

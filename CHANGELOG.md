@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-10: Nach einem roten Prüflauf prüft `factory-verify --targeted` nur die roten und im Branch geänderten Tests, wenn das Projekt dafür Wiederhol-Befehle einrichtet (`retest`); dort sind höchstens drei volle Läufe je Bau erlaubt.
 - 2026-12-10: Beim Zusammenführen prüft der Merger nur Lint, Typecheck und direkt betroffene Testdateien; die ganze Vitest-Sammlung läuft einmal nach dem letzten Ticket, und jedes Ticket belegt seine Akzeptanzkriterien selbst mit Tests.
 - 2026-12-10: Teil-Agenten wählen ihre Vitest-Dateien gezielt aus, statt mit `vitest related` fast die ganze Test-Sammlung zu starten.
 - 2026-12-09: Die Factory erkennt hängende Läufe nach 20 Minuten ohne Ausgabe und Rechenlast, startet nach jedem Abbruch ohne Ergebnis höchstens einmal selbst neu, und die Statusseite zeigt ihr Urteil.

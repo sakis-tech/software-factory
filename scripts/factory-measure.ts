@@ -27,7 +27,7 @@ const onlyIssue = arg("--issue"), since = arg("--seit"), asJson = argv.includes(
 // Was als Verstoß oder Ablehnung zählt. Bewusst eng gefasst: lieber eine Lücke als falscher Alarm.
 const REJECTED = /isolated in the worktree|too complex to verify|<tool_use_error>Blocked/;
 const PATTERN_KILL = /\bpkill\b|\bkillall\b|kill\s+(-\S+\s+)*\$\(\s*pgrep|pgrep[^|;&]*\|\s*xargs\s+(-\S+\s+)*kill/;
-const VERIFY = /(^|[;&|(]\s*|\btimeout\s+\S+\s+)factory-verify(\s|$|>)/m;
+const VERIFY = /(^|[;&|(]\s*|\btimeout\s+\S+\s+)factory-verify(?!\s+--targeted)(\s|$|>)/m;
 // Je Befehlsteil (getrennt an ; && || | und Zeilenende) geprüft. Force-Push zählt nur auf factory/* oder dem
 // Standard-Branch (Ticket-Branches der Teil-Agenten sind Arbeitskopien), Issue-Text nur beim Spec-Issue selbst.
 function guardHits(cmd: string, issue: number): string[] {
