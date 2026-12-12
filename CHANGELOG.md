@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Neue Einstellung `anzeige` (Board, Statusseite oder beides): Mit Board werden Tickets eigene Karten, die Karte des Features zeigt Skill, Tätigkeit, Prüflauf und Seit, `setup.sh` fragt danach und richtet die Statusseite mit ein, und das alte Feld „Factory“ wird nicht mehr gelöscht.
 - 2026-12-12: Der Runner erkennt Ticket-Stufen, Skill, Tätigkeit, Prüflauf und Beginn des Schritts selbst aus dem Lauf-Protokoll und schreibt sie in seine Status-Datei; die Statusseite liest sie nur noch dort ab.
 - 2026-12-12: Der Wächter kennt nur noch den Weg „ein Chat je Feature“; der Schalter dafür entfällt, ein alter Eintrag wird ignoriert.
 - 2026-12-12: Die Abnahme startet die App im gebauten Stand wie die Vorschau statt den Dev-Server und braucht dafür keinen zusätzlichen Durchgang mehr.

@@ -38,6 +38,9 @@ export type Config = {
   /** GitHub-Nutzer, deren Kommentare die Factory als Antwort oder Änderungswunsch annimmt (zusätzlich zum eigenen Login) */
   allowedUsers?: string[];
   project?: { owner: string; number: number };
+  /** Wo der Stand zu sehen ist: board (GitHub-Board mit Ticket-Karten und Details), statusseite (nur Statusseite, kein Board)
+   *  oder beides. Ohne Eintrag: Board wie bisher (nur Status und Schritt), falls project eingerichtet ist. */
+  anzeige?: "board" | "statusseite" | "beides";
   /** Vorschau pro PR mit Passwortschutz (Nutzer "factory"). Mit domain über HTTPS, sonst http://<host>:<4000+slot> */
   preview?: { host: string; domain?: string; publicUrl?: string; password: string; max?: number; memory?: string };
 };
@@ -251,27 +254,44 @@ async function findPr(repo: string, n: number, state: "open" | "merged" | "all")
 
 // ---------- Board (GitHub Projects, optional) ----------
 // Spalten = Standardfeld "Status" des Boards. Zusatzfeld "Schritt" zeigt bei "In Arbeit" den genauen Schritt.
+// Mit anzeige board/beides zusätzlich: Tickets als eigene Karten (Neu → In Arbeit → Fertig) und die Textfelder
+// Skill, Tätigkeit, Prüflauf, Seit aus der Status-Datei, je Feature höchstens alle 2 Minuten. Fehler stören nie einen Lauf.
 
 type BoardField = { id: string; options: Record<string, string> };
-let board: { id: string; status: BoardField; step: BoardField } | null = null;
-const boardItems = new Map<string, { itemId: string; key?: string }>();
+type BoardState = {
+  id: string; status: BoardField; step: BoardField; text: Record<string, string>;
+  items: Map<string, { itemId: string; key?: string; texts?: Record<string, string> }>; detailsAt: Map<string, number>;
+  /** Textfelder fehlen noch (Anlegen gescheitert): nächster Versuch frühestens dann */
+  retryAt?: number;
+};
+const DETAIL_FIELDS = ["Skill", "Tätigkeit", "Prüflauf", "Seit"];
+export const BOARD_EVERY_MS = 2 * 60_000;
+const boards = new Map<string, BoardState | { failedAt: number }>(); // dataDir und Board → Board (oder letzter Fehlschlag)
+const boardOn = (cfg: Config) => !!cfg.project && cfg.anzeige !== "statusseite";
+const boardDetails = (cfg: Config) => !!cfg.project && (cfg.anzeige === "board" || cfg.anzeige === "beides");
+const boardKey = (cfg: Config) => `${cfg.dataDir}|${cfg.project?.owner}/${cfg.project?.number}`;
+const getBoard = (cfg: Config): BoardState | null => { const b = boards.get(boardKey(cfg)); return b && "id" in b ? b : null; };
 
 async function fieldList(owner: string, number: number) {
   return JSON.parse(await gh(["project", "field-list", String(number), "--owner", owner, "--format", "json"])).fields as any[];
 }
 const toField = (f: any): BoardField => ({ id: f.id, options: Object.fromEntries((f.options ?? []).map((o: any) => [o.name, o.id])) });
 
+/** Board einrichten, beim ersten Durchgang und nach einem Fehlschlag höchstens alle 10 Minuten neu. */
 async function initBoard(cfg: Config) {
-  if (!cfg.project) return;
-  const { owner, number } = cfg.project;
+  if (!boardOn(cfg)) return;
+  const have = boards.get(boardKey(cfg));
+  if (have && "id" in have && (!boardDetails(cfg) || DETAIL_FIELDS.every((n) => have.text[n]) || Date.now() < (have.retryAt ?? 0))) return;
+  if (have && "failedAt" in have && Date.now() - have.failedAt < 10 * 60_000) return;
+  const { owner, number } = cfg.project!;
   try {
     const project = JSON.parse(await gh(["project", "view", String(number), "--owner", owner, "--format", "json"]));
     let fields = await fieldList(owner, number);
 
     // Spalten im Standardfeld "Status" einrichten (ersetzt Todo / In Progress / Done)
     const status = fields.find((f) => f.name === "Status");
-    const have = new Set((status?.options ?? []).map((o: any) => o.name));
-    if (status && Object.values(STATUS).some((s) => !have.has(s.name))) {
+    const known = new Set((status?.options ?? []).map((o: any) => o.name));
+    if (status && Object.values(STATUS).some((s) => !known.has(s.name))) {
       const options = Object.values(STATUS).map((s) => `{name: ${JSON.stringify(s.name)}, color: ${s.color}, description: ${JSON.stringify(s.description)}}`).join(", ");
       await gh(["api", "graphql", "-f", `query=mutation { updateProjectV2Field(input: {fieldId: "${status.id}", singleSelectOptions: [${options}]}) { clientMutationId } }`]);
       log("board:columns", { columns: Object.values(STATUS).map((s) => s.name) });
@@ -282,12 +302,12 @@ async function initBoard(cfg: Config) {
         "--data-type", "SINGLE_SELECT", "--single-select-options", Object.values(STEPS).join(",")]);
     } else {
       // Neuer Schritt (z. B. „Fehlersuche“): fehlende Optionen ergänzen, vorhandene behalten
-      const known = (stepField.options ?? []) as { id: string; name: string; color?: string; description?: string }[];
-      const missing = Object.values(STEPS).filter((n) => !known.some((o) => o.name === n));
+      const opts = (stepField.options ?? []) as { id: string; name: string; color?: string; description?: string }[];
+      const missing = Object.values(STEPS).filter((n) => !opts.some((o) => o.name === n));
       if (missing.length) {
         const opt = (o: { id?: string; name: string; color?: string; description?: string }) =>
           `{${o.id ? `id: ${JSON.stringify(o.id)}, ` : ""}name: ${JSON.stringify(o.name)}, color: ${o.color ?? "GRAY"}, description: ${JSON.stringify(o.description ?? "")}}`;
-        const all = [...known, ...missing.map((name) => ({ name }))].map(opt).join(", ");
+        const all = [...opts, ...missing.map((name) => ({ name }))].map(opt).join(", ");
         // Scheitert das, fehlt nur die neue Option (der Schritt bleibt dann leer); das Board selbst läuft weiter
         try {
           await gh(["api", "graphql", "-f", `query=mutation { updateProjectV2Field(input: {fieldId: "${stepField.id}", singleSelectOptions: [${all}]}) { clientMutationId } }`]);
@@ -295,32 +315,52 @@ async function initBoard(cfg: Config) {
         } catch (e) { log("board:steps-error", { error: String(e) }); }
       }
     }
-    // Altes Zusatzfeld aus der ersten Version entfernen
-    const legacy = fields.find((f) => f.name === "Factory");
-    if (legacy) await gh(["project", "field-delete", "--id", legacy.id]);
+    // Textfelder für die Details, nur mit anzeige board/beides
+    if (boardDetails(cfg)) {
+      for (const name of DETAIL_FIELDS.filter((n) => !fields.some((f) => f.name === n))) {
+        await gh(["project", "field-create", String(number), "--owner", owner, "--name", name, "--data-type", "TEXT"]);
+      }
+    }
 
     fields = await fieldList(owner, number);
-    board = { id: project.id, status: toField(fields.find((f) => f.name === "Status")), step: toField(fields.find((f) => f.name === "Schritt")) };
-    log("board:ready", { project: project.title });
+    const text = Object.fromEntries(DETAIL_FIELDS.map((n) => [n, fields.find((f) => f.name === n)?.id]).filter(([, id]) => id));
+    const old = getBoard(cfg);
+    boards.set(boardKey(cfg), { id: project.id, status: toField(fields.find((f) => f.name === "Status")), step: toField(fields.find((f) => f.name === "Schritt")),
+      text, items: old?.items ?? new Map(), detailsAt: old?.detailsAt ?? new Map() });
+    log("board:ready", { project: project.title, details: boardDetails(cfg) });
   } catch (e) {
+    // Ein schon eingerichtetes Board bleibt in Betrieb (Status und Schritt), nur die Details warten auf den nächsten Versuch
+    const old = getBoard(cfg);
+    if (old) old.retryAt = Date.now() + 10 * 60_000;
+    else boards.set(boardKey(cfg), { failedAt: Date.now() });
     log("board:error", { error: String(e) });
   }
 }
 
+/** Karte eines Issues (wird bei Bedarf angelegt) */
+async function boardItem(cfg: Config, b: BoardState, url: string) {
+  let entry = b.items.get(url);
+  if (!entry) {
+    const item = JSON.parse(await gh(["project", "item-add", String(cfg.project!.number), "--owner", cfg.project!.owner, "--url", url, "--format", "json"]));
+    entry = { itemId: item.id };
+    b.items.set(url, entry);
+  }
+  return entry;
+}
+const setColumn = (b: BoardState, itemId: string, column: string) =>
+  gh(["project", "item-edit", "--id", itemId, "--project-id", b.id, "--field-id", b.status.id, "--single-select-option-id", b.status.options[STATUS[column].name]]);
+
 async function syncBoard(cfg: Config, url: string, status: string, step?: string) {
-  if (!board || !cfg.project) return;
+  const board = getBoard(cfg);
+  if (!board || !boardOn(cfg)) return;
   status = BOARD_ALIAS[status] ?? status;
   const optionId = board.status.options[STATUS[status]?.name];
   if (!optionId) return;
   const key = `${status}:${step ?? ""}`;
-  let entry = boardItems.get(url);
+  let entry = board.items.get(url);
   if (entry?.key === key) return;
   try {
-    if (!entry) {
-      const item = JSON.parse(await gh(["project", "item-add", String(cfg.project.number), "--owner", cfg.project.owner, "--url", url, "--format", "json"]));
-      entry = { itemId: item.id };
-      boardItems.set(url, entry);
-    }
+    entry = await boardItem(cfg, board, url);
     await gh(["project", "item-edit", "--id", entry.itemId, "--project-id", board.id, "--field-id", board.status.id, "--single-select-option-id", optionId]);
     const stepId = status === "working" && step ? board.step.options[STEPS[step]] : undefined;
     if (stepId) await gh(["project", "item-edit", "--id", entry.itemId, "--project-id", board.id, "--field-id", board.step.id, "--single-select-option-id", stepId]);
@@ -329,6 +369,61 @@ async function syncBoard(cfg: Config, url: string, status: string, step?: string
   } catch (e) {
     log("board:sync-error", { url, error: String(e) });
   }
+}
+
+/** Textfelder einer Karte setzen; nur, was sich geändert hat */
+async function setTexts(b: BoardState, entry: { itemId: string; texts?: Record<string, string> }, texts: Record<string, string>) {
+  entry.texts ??= {};
+  for (const [name, value] of Object.entries(texts)) {
+    const field = b.text[name];
+    if (!field || entry.texts[name] === value) continue;
+    await gh(["project", "item-edit", "--id", entry.itemId, "--project-id", b.id, "--field-id", field, ...(value ? ["--text", value] : ["--clear"])]);
+    entry.texts[name] = value;
+  }
+}
+
+const TICKET_COLUMN: Record<TicketStage, string> = { open: "new", working: "working", built: "working", merging: "working", done: "done" };
+const TICKET_TEXT: Record<TicketStage, string> = { open: "noch nicht angefangen", working: "wird gebaut", built: "gebaut, wartet", merging: "wird zusammengeführt", done: "fertig" };
+const PRUEFUNG_TEXT: Record<string, string> = { gruen: "grün", rot: "rot", laeuft: "läuft" };
+const clockText = (iso?: string) => {
+  const t = Date.parse(iso ?? "");
+  return Number.isFinite(t) ? new Date(t).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+};
+
+/** Details eines Features und seine Ticket-Karten aufs Board bringen (höchstens alle 2 Minuten, außer force) */
+async function syncBoardDetails(cfg: Config, url: string, run: RunStatus | undefined, tickets: Ticket[] | null, force = false) {
+  const b = getBoard(cfg);
+  if (!b || !boardDetails(cfg)) return;
+  const entry = b.items.get(url);
+  if (!run && !tickets?.length && !Object.values(entry?.texts ?? {}).some(Boolean)) return; // nichts zu zeigen, nichts zu leeren
+  if (!force && Date.now() - (b.detailsAt.get(url) ?? 0) < BOARD_EVERY_MS) return;
+  b.detailsAt.set(url, Date.now());
+  try {
+    await setTexts(b, await boardItem(cfg, b, url), run
+      ? { Skill: run.skill ?? "", "Tätigkeit": run.taetigkeit ?? "", "Prüflauf": PRUEFUNG_TEXT[run.pruefung ?? ""] ?? "", Seit: clockText(run.seit) }
+      : { Skill: "", "Tätigkeit": "", "Prüflauf": "", Seit: "" });
+    for (const t of tickets ?? []) {
+      if (!t.url) continue;
+      const card = await boardItem(cfg, b, t.url);
+      if (card.key !== t.stage) {
+        await setColumn(b, card.itemId, TICKET_COLUMN[t.stage]);
+        card.key = t.stage;
+      }
+      await setTexts(b, card, { "Tätigkeit": TICKET_TEXT[t.stage] });
+    }
+  } catch (e) {
+    log("board:sync-error", { url, error: String(e) });
+  }
+}
+
+/** Nach dem Merge: alle Ticket-Karten des Features auf Fertig, die Details der Feature-Karte leeren */
+async function finishBoardTickets(cfg: Config, repo: string, issue: Issue) {
+  if (!getBoard(cfg) || !boardDetails(cfg)) return;
+  let subs: any[] = [];
+  try { subs = await ghJson(cfg, ["api", `repos/${repo}/issues/${issue.number}/sub_issues?per_page=100`], 0); } catch (e) { log("board:sync-error", { url: issue.url, error: String(e) }); return; }
+  const tickets = (Array.isArray(subs) ? subs : []).filter((t) => Number.isInteger(t?.number))
+    .map((t): Ticket => ({ number: t.number, title: String(t.title ?? ""), stage: "done", url: String(t.html_url ?? "") }));
+  await syncBoardDetails(cfg, issue.url, undefined, tickets, true);
 }
 
 // ---------- Skill-Stand (Matt Pococks Plugin) ----------
@@ -1772,6 +1867,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], unfi
     if (await findPr(repo, issue.number, "merged")) {
       await setStage(repo, issue, "done");
       await syncBoard(cfg, issue.url, "done");
+      await finishBoardTickets(cfg, repo, issue);
       rmSync(jobDir(cfg, repo, issue.number), { recursive: true, force: true });
       rmSync(scenarioDir(cfg, repo, issue.number), { recursive: true, force: true });
       rmSync(stateFile(cfg, repo, issue.number), { force: true });
@@ -1785,6 +1881,7 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], unfi
       const run = containers.find((c) => c.repo === repo && c.issue === issue.number);
       const tickets = await featureTickets(cfg, repo, issue, run ? view.logs.get(runKey(run)) ?? null : null);
       if (tickets) view.features.push({ repo, issue: issue.number, tickets });
+      await syncBoardDetails(cfg, issue.url, view.judged.find((r) => r.repo === repo && r.issue === issue.number), tickets);
     } catch (e) { log("tickets:error", { repo, issue: issue.number, error: String(e) }); }
   }
 
@@ -1901,6 +1998,7 @@ async function stopRun(cfg: Config, c: Container, stop: Stop) {
 
 async function tick(cfg: Config, skills: SkillsGate = checkSkills(cfg)) {
   const view: View = { judged: [], features: [], logs: new Map() };
+  await initBoard(cfg);
   try { await tickRuns(cfg, skills, view); }
   finally { await writeRunnerStatus(cfg, view); }
 }
@@ -1969,7 +2067,6 @@ async function main() {
   }
   CONTAINER_UID = Number((await docker(["run", "--rm", "--entrypoint", "id", cfg.image, "-u"])).trim());
   FACTORY_LOGIN = (await gh(["api", "user", "--jq", ".login"])).trim();
-  await initBoard(cfg);
   log("runner:started", {
     login: FACTORY_LOGIN, allowedUsers: cfg.allowedUsers ?? [],
     preview: cfg.preview ? previewLink(cfg, 1).replace(/:4001$/, ":4001…") : "aus",

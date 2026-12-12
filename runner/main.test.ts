@@ -1104,6 +1104,106 @@ test("tick: Ticket-Stufen ohne Protokoll und ohne GitHub-Antwort brechen nichts;
   assert.deepEqual(Object.values(stages(review.status().features[0].tickets)), Array(7).fill("done"));
 });
 
+// ---------- Board mit Details (Einstellung anzeige) ----------
+
+/** Nachgebautes Board: merkt sich angelegte Felder; Antworten für view, field-list, field-create und item-add */
+function fakeBoard() {
+  const COLS = ["Neu", "In Prüfung", "Rückfrage", "Abgelehnt", "Freigegeben", "In Arbeit", "Abnahme", "Review", "Fertig", "Fehlgeschlagen"];
+  const created = new Set<string>();
+  const handle = (cmd: string[]): string | undefined => {
+    if (cmd[0] !== "gh" || cmd[1] !== "project") return undefined;
+    if (cmd[2] === "view") return '{"id":"P1","title":"Board"}';
+    if (cmd[2] === "field-list") return JSON.stringify({ fields: [
+      { id: "F-status", name: "Status", options: COLS.map((n) => ({ id: `opt-${n}`, name: n })) },
+      { id: "F-step", name: "Schritt", options: ["Architektur", "Fehlersuche", "Umsetzung", "Tests"].map((n) => ({ id: `opt-${n}`, name: n })) },
+      ...[...created].map((n) => ({ id: `F-${n}`, name: n })),
+    ] });
+    if (cmd[2] === "field-create") { created.add(cmd[cmd.indexOf("--name") + 1]); return "{}"; }
+    if (cmd[2] === "item-add") return JSON.stringify({ id: `item:${cmd[cmd.indexOf("--url") + 1]}` });
+    return "{}";
+  };
+  return { created, handle };
+}
+const projectCalls = () => calls.filter((x) => x.cmd[0] === "gh" && x.cmd[1] === "project").map((x) => x.cmd);
+const opt = (cmd: string[], name: string) => cmd[cmd.indexOf(name) + 1];
+/** Status-Spalte und Texte je Karte aus den Aufrufen von item-edit */
+function boardCards() {
+  const cards: Record<string, Record<string, string>> = {};
+  for (const cmd of projectCalls().filter((c) => c[2] === "item-edit")) {
+    const card = (cards[opt(cmd, "--id").replace("item:", "")] ??= {});
+    const field = opt(cmd, "--field-id").replace("F-", "");
+    card[field] = cmd.includes("--clear") ? "" : cmd.includes("--text") ? opt(cmd, "--text") : opt(cmd, "--single-select-option-id").replace("opt-", "");
+  }
+  return cards;
+}
+const boardWorld = (anzeige: string | undefined, o: Parameters<typeof detailWorld>[0] = {}) => {
+  const b = fakeBoard();
+  const w = detailWorld({ ...o, config: { project: { owner: "o", number: 1 }, ...(anzeige ? { anzeige } : {}) } as any, gh: (cmd) => o.gh?.(cmd) ?? b.handle(cmd) });
+  return Object.assign(w, { board: b });
+};
+
+test("Board mit anzeige board oder beides: Tickets als eigene Karten je Stufe, Feature mit Skill, Tätigkeit, Prüflauf und Seit", async () => {
+  for (const anzeige of ["board", "beides"]) {
+    const w = boardWorld(anzeige);
+    await w.tick();
+    assert.deepEqual([...w.board.created].sort(), ["Prüflauf", "Seit", "Skill", "Tätigkeit"], anzeige);
+    const cards = boardCards();
+    const col = (n: number) => cards[`https://x/issues/${n}`]?.status;
+    assert.deepEqual([10, 11, 12, 13, 14, 15, 16].map(col), ["Fertig", "In Arbeit", "In Arbeit", "In Arbeit", "Fertig", "Neu", "In Arbeit"], anzeige);
+    assert.equal(cards["https://x/issues/12"]["Tätigkeit"], "gebaut, wartet");
+    const feature = cards.u;
+    assert.equal(feature.status, "In Arbeit");
+    assert.deepEqual([feature.Skill, feature["Tätigkeit"], feature["Prüflauf"]], ["code-review", "still seit 30 Min.", "läuft"]);
+    assert.match(feature.Seit, /^12\.12\., \d\d:00$/);
+    // Kein Löschen des alten Zusatzfelds „Factory“ mehr
+    assert.ok(!projectCalls().some((c) => c[2] === "field-delete"));
+  }
+});
+
+test("Board: mit anzeige statusseite keine Board-Aufrufe; ohne Eintrag nur Status und Schritt wie bisher", async () => {
+  const off = boardWorld("statusseite");
+  await off.tick();
+  assert.deepEqual(projectCalls(), []);
+  assert.ok(off.status().runs[0].tickets.length, "die Status-Datei hat die Tickets trotzdem");
+  const plain = boardWorld(undefined);
+  await plain.tick();
+  assert.deepEqual(Object.keys(boardCards()), ["u"], "keine Ticket-Karten");
+  assert.deepEqual(Object.keys(boardCards().u).sort(), ["status", "step"]);
+  assert.ok(!projectCalls().some((c) => c[2] === "field-create"));
+});
+
+test("Board: ein zweiter Durchgang innerhalb von 2 Minuten ändert nichts am Board", async () => {
+  const w = boardWorld("beides");
+  await w.tick();
+  assert.ok(projectCalls().length > 0);
+  w.cpu += 10_000_000;
+  await w.tick();
+  assert.deepEqual(projectCalls().filter((c) => c[2] !== "view" && c[2] !== "field-list"), []);
+});
+
+test("Board: nach dem Merge stehen alle Ticket-Karten auf Fertig", async () => {
+  const w = boardWorld("beides", { label: "factory:review", gh: (cmd) => (cmd[1] === "pr" && cmd[2] === "list" && cmd.includes("merged") ? '[{"number":3,"url":"https://x/pull/3","state":"MERGED"}]' : undefined) });
+  w.exists = false;
+  await w.tick();
+  assert.equal(w.label, "factory:done");
+  const cards = boardCards();
+  assert.deepEqual([10, 11, 12, 13, 14, 15, 16].map((n) => cards[`https://x/issues/${n}`]?.status), Array(7).fill("Fertig"));
+  assert.equal(cards.u.status, "Fertig");
+});
+
+test("Board: ist GitHub beim Board gestört, läuft der Bau ungestört weiter", async () => {
+  const w = boardWorld("beides");
+  failing = (cmd) => cmd[0] === "gh" && cmd[1] === "project" && cmd[2] !== "view" && cmd[2] !== "field-list";
+  try { await w.tick(); } finally { failing = null; }
+  assert.ok(w.running);
+  assert.equal(w.status().runs[0].pruefung, "laeuft");
+  const down = boardWorld("beides");
+  failing = (cmd) => cmd[0] === "gh" && cmd[1] === "project";
+  try { await down.tick(); } finally { failing = null; }
+  assert.ok(down.running);
+  assert.equal(down.status().runs[0].skill, "code-review");
+});
+
 // ---------- Wackler ----------
 
 type Bug = { number: number; state: string; login: string; body: string; comments: { login: string; body: string }[] };

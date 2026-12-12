@@ -74,12 +74,24 @@ Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
 
 ## Status-Datei: Tickets und Details
 
-Der Runner schreibt bei jedem Durchgang `<dataDir>/state/runner-status.json`. Board und Statusseite lesen nur diese Datei, damit beide dasselbe zeigen. Die Agenten melden dafür nichts; der Runner liest das Lauf-Protokoll (`claude.jsonl`) stückweise mit.
+Der Runner schreibt bei jedem Durchgang `<dataDir>/state/runner-status.json`. Die Statusseite liest nur diese Datei, das Board bekommt im selben Durchgang dieselben Angaben, damit beide dasselbe zeigen. Die Agenten melden dafür nichts; der Runner liest das Lauf-Protokoll (`claude.jsonl`) stückweise mit.
 
 - Je Lauf (`runs`): Urteil (arbeitet, still, Hänger), dazu `skill` (zuletzt vom Haupt-Agenten aufgerufener Skill oder der Skill des aktuellen Schritts), `taetigkeit` (ein Satz: die letzte erkennbare Aktion, bei Stille „still seit N Min.“), `pruefung` (`gruen`, `rot`, `laeuft` oder leer: ein voller `factory-verify` ist gestartet und sein Ergebnis noch nicht da bzw. das Ergebnis in `verify.json`), `seit` (Beginn des aktuellen Schritts, sonst Start des Laufs) und `tickets`.
 - Je Feature (`features`): die Tickets (Sub-Issues) mit Nummer, Titel, Adresse und Stufe: `open` (noch nicht angefangen), `working` (ein Teil-Agent baut es), `built` (gebaut, wartet: Teil-Agent fertig oder Ticket-Branch im Arbeits-Repo des Jobs), `merging` (ein Merger läuft), `done` (Ticket geschlossen, Merge-Commit „Merge ticket #<n> …“ bzw. „Merge: ticket #<n>“ im Branch `factory/<n>` auf GitHub oder `git merge … ticket/<n>` im Protokoll; in Abnahme und Review alle).
 - Sub-Issues fragt der Runner höchstens alle 5 Minuten bei GitHub ab, die Commits höchstens alle 2 Minuten. Ticket-Branches liest er nur als Dateinamen unter `.git/refs/heads/ticket/` und `packed-refs`; im Arbeits-Repo des Agenten startet er kein `git`.
 - Alle neuen Felder sind optional. Ein Fehler beim Erkennen stört nie einen Lauf.
+
+## Board
+
+Mit `project` in der Einstellung hält der Runner das GitHub-Board aktuell: eine Karte je Spec bzw. Bug, Spalte = Status (Neu, In Prüfung, Rückfrage, Abgelehnt, Freigegeben, In Arbeit, Abnahme, Review, Fertig, Fehlgeschlagen), dazu das Feld **Schritt** (Architektur, Fehlersuche, Umsetzung, Tests). Spalten und Felder legt er selbst an.
+
+Mit `anzeige` = `board` oder `beides` kommen dazu:
+
+- **Ticket-Karten:** Jedes Sub-Issue wird eine eigene Karte, Spalte Neu (noch nicht angefangen) → In Arbeit (wird gebaut, gebaut und wartet, wird zusammengeführt; die genaue Stufe steht in „Tätigkeit“) → Fertig. Nach dem Merge stehen alle Ticket-Karten des Features auf Fertig. Den Fortschritt eines Features zeigt GitHub im Feld „Sub-issues progress“; es lässt sich in der Ansicht des Boards einblenden.
+- **Textfelder** auf der Karte des Features, aus der Status-Datei: **Skill**, **Tätigkeit**, **Prüflauf** (grün, rot, läuft) und **Seit** (Beginn des aktuellen Schritts). Ohne laufenden Lauf sind sie leer.
+- Aktualisiert wird je Feature höchstens alle 2 Minuten, und nur, was sich geändert hat. Fehler beim Board (GitHub kurz weg, Feld fehlt) landen im Journal (`board:sync-error`) und stören nie einen Lauf.
+
+Mit `statusseite` ruft der Runner das Board gar nicht auf. Das frühere Zusatzfeld „Factory“ der ersten Version löscht er nicht mehr; wer es noch hat, entfernt es von Hand.
 
 ## Testarten-Regel
 

@@ -105,6 +105,28 @@ rm -rf /var/lib/software-factory/improve-work
 printf '#!/bin/sh\n# Neue Version der Factory übernehmen (z. B. nach dem Merge einer Änderung im Factory-Repo). Nur, wenn kein Bau läuft.\nset -e\ncd %s && git pull --ff-only && { [ ! -x scripts/install-skills.sh ] || ./scripts/install-skills.sh; } && docker build -q -t software-factory-job:latest -f image/Dockerfile . >/dev/null && systemctl restart software-factory && echo "Factory aktualisiert: $(git log -1 --format=%%s)"\n' "$FACTORY_DIR" > /usr/local/bin/factory-rollout
 chmod +x /usr/local/bin/factory-rollout
 
+say "Anzeige: Board, Statusseite oder beides"
+# Wo der Stand zu sehen ist (Einstellung anzeige, siehe docs/einstellungen.md). Gefragt wird nur mit Terminal und ohne Eintrag.
+ANZEIGE=$(jq -r '.anzeige // empty' "$CONF_DIR/config.json")
+if [ -z "$ANZEIGE" ] && [ -t 0 ]; then
+  read -r -p "  Wo willst du den Stand sehen? board, statusseite oder beides [beides] " ANSWER || ANSWER=""
+  case "${ANSWER:-beides}" in
+    b|board) ANZEIGE=board ;; s|statusseite) ANZEIGE=statusseite ;; *) ANZEIGE=beides ;;
+  esac
+  TMP=$(mktemp)
+  jq --arg a "$ANZEIGE" '.anzeige = $a' "$CONF_DIR/config.json" > "$TMP" && mv "$TMP" "$CONF_DIR/config.json" && chmod 600 "$CONF_DIR/config.json"
+fi
+echo "  anzeige = ${ANZEIGE:-(kein Eintrag: Board wie bisher, falls eingerichtet)}"
+case "$ANZEIGE" in
+  statusseite|beides)
+    # Statusseite (nur lesend, 127.0.0.1:4100) direkt aus diesem Ordner; ein Neustart übernimmt eine neue Version
+    sed "s#/opt/software-factory#$FACTORY_DIR#g" extras/factory-status/factory-status.service > /etc/systemd/system/factory-status.service
+    systemctl daemon-reload
+    systemctl enable factory-status >/dev/null 2>&1 && systemctl restart factory-status
+    echo "  ✓ Statusseite auf http://127.0.0.1:4100 (von außen über einen Proxy, siehe docs/extras.md)" ;;
+esac
+case "$ANZEIGE" in board|beides) jq -e '.project' "$CONF_DIR/config.json" >/dev/null || echo "  Das Board verknüpft ./scripts/add-repo.sh beim Anbinden des Repos." ;; esac
+
 say "Runner als Dienst einrichten"
 sed "s#/opt/software-factory#$FACTORY_DIR#g" deploy/software-factory.service > /etc/systemd/system/software-factory.service
 systemctl daemon-reload

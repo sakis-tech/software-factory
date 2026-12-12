@@ -23,6 +23,7 @@ Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nöti
 | `image` | `software-factory-job:latest` | Job-Image |
 | `dataDir` | `/var/lib/software-factory` | Arbeitsordner, Protokolle, Zustand, Metriken |
 | `project` | – | Kanban-Board (`owner`, `number`). Legt `scripts/add-repo.sh` an. |
+| `anzeige` | kein Eintrag | Wo du den Stand siehst: `board` (Board mit Ticket-Karten und den Feldern Skill, Tätigkeit, Prüflauf, Seit), `statusseite` (nur die Statusseite, kein Board) oder `beides`. `setup.sh` fragt danach und richtet bei `statusseite` und `beides` die Statusseite ein. Ohne Eintrag: Board wie bisher mit Status und Schritt, falls `project` gesetzt ist. Zurück zum Stand ohne Details: `statusseite`. |
 | `tests.slots` | `2` | Plätze für Testläufe im Container: Ein Vitest-Lauf braucht einen, ein Browser-Test alle (siehe [Funktionsweise](funktionsweise.md#ein-schloss-für-tests)). `1` = immer nur ein Testlauf zur Zeit, der erste Hebel bei Speicher-Abbrüchen. |
 | `tests.maxMinutes` | `15` | Danach wird ein Testlauf beendet, damit ein hängender nur sich selbst kostet. Wartezeit zählt nicht mit. |
 | `e2e.workers` | `2` | Browser je Browser-Test. Eine kleinere Angabe im Aufruf bleibt, eine größere wird gekürzt. |

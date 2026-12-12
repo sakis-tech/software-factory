@@ -30,9 +30,11 @@ if [ -f "$CONF" ]; then
   echo "In $CONF eingetragen."
 fi
 
-# Board: vorhandenes verknüpfen, sonst einmalig anlegen
+# Board: vorhandenes verknüpfen, sonst einmalig anlegen (nicht bei anzeige = statusseite)
 NEW_BOARD=0
-if [ -f "$CONF" ]; then
+if [ -f "$CONF" ] && [ "$(jq -r '.anzeige // empty' "$CONF")" = statusseite ]; then
+  echo "Kein Board: anzeige = statusseite."
+elif [ -f "$CONF" ]; then
   if ! jq -e '(.project.number | type) == "number" and .project.owner != "DEIN-GITHUB-NAME"' "$CONF" >/dev/null 2>&1; then
     OWNER="${REPO%%/*}"
     echo "Noch kein Board eingetragen, lege eins an ($OWNER):"
@@ -49,8 +51,6 @@ if [ -f "$CONF" ]; then
   [ -n "$URL" ] && echo "Board: $URL"
 fi
 
-# Neues Board: Runner neu starten, damit er die Spalten einrichtet
-if [ "$NEW_BOARD" = 1 ] && systemctl is-active --quiet software-factory 2>/dev/null; then
-  systemctl restart software-factory && echo "Runner neu gestartet, die Spalten erscheinen in wenigen Sekunden."
-fi
+# Neues Board: Der Runner richtet die Spalten beim nächsten Durchgang selbst ein
+[ "$NEW_BOARD" = 1 ] && echo "Die Spalten erscheinen nach dem nächsten Durchgang des Runners (etwa eine Minute)."
 echo "Fertig. Die Factory übernimmt Issues mit Label 'factory' in $REPO ab der nächsten Minute."

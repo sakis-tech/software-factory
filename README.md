@@ -11,7 +11,7 @@ Eine Software Factory mit Claude Code, die rund um die Uhr auf deinem eigenen Se
 
 Bugs gehen auch ohne Spec: Issue mit den Labels `bug` und `factory` anlegen und beschreiben, was falsch ist und was du erwartest. Die Factory sucht dann zuerst die Ursache, schreibt einen Test, der den Fehler rot zeigt, und repariert ihn ohne Tickets.
 
-**Status auf dem Board:** Neu → In Prüfung → Rückfrage / Abgelehnt → Freigegeben → In Arbeit → Abnahme → Review → Fertig, bei technischen Fehlern Fehlgeschlagen.
+**Status auf dem Board:** Neu → In Prüfung → Rückfrage / Abgelehnt → Freigegeben → In Arbeit → Abnahme → Review → Fertig, bei technischen Fehlern Fehlgeschlagen. Mit der Einstellung `anzeige` wählst du Board, Statusseite oder beides; mit Board bekommen die Tickets eigene Karten, und die Karte des Features zeigt Skill, Tätigkeit, Prüflauf und seit wann der Schritt läuft ([Board](docs/funktionsweise.md#board)).
 
 ## Bestandteile
 
@@ -67,6 +67,7 @@ Diese Bausteine gab es oder waren geplant; sie fehlen mit Absicht. Bitte nicht o
 - **Rückweg für ein altes `gh`** (ohne Feld `parent`): Das Image und `setup.sh` bringen eine passende Version mit; mit einem zu alten `gh` soll die Factory scheitern statt Sub-Issues still zu übersehen.
 - **Prüfung auf geänderte Spec-Dateien** im Repo: Die Spec ist das Issue; den Issue-Text ändert die Factory nie.
 - **Wächter-Chat je Ereignis** (ein neuer Chat bei jeder Rückfrage, jedem Fehler und nach dem Merge): Ein Chat je Feature begleitet es von der Spec bis zur Retro in einem Fenster; zwei Wege nebeneinander hätten doppelte Regeln gebraucht.
+- **Altes Board-Feld „Factory“ löschen:** Das Feld stammt aus der ersten Version; wer es noch hat, entfernt es einmal von Hand, statt dass der Runner bei jedem Start danach sucht.
 - **`factory-stats`**: Was es zeigte, zeigt `factory-measure` im Abschnitt „Läufe“; zwei Mess-Befehle zeigten fast dasselbe.
 
 ## Entwickeln
