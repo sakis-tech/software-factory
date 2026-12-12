@@ -6,6 +6,8 @@
 //   factory-measure --seit 2026-12-05  nur Features, deren erster Lauf danach lag
 //   factory-measure --json             Rohdaten als JSON
 //
+// Oben steht je Feature (mit --issue je Lauf), welche Skills wie oft aufgerufen wurden, Teil-Agenten getrennt.
+//
 // Quellen: <dataDir>/archive/<owner>__<repo>__<n>/<zeit>__<phase>.jsonl (stream-json von claude -p)
 // und <dataDir>/metrics.jsonl (Dauer, Speicher-Abbrüche, Speicherspitzen). dataDir: FACTORY_DATA_DIR, Standard /var/lib/software-factory.
 // Am Ende steht der Abschnitt „Speicher“: Vorschlag für containerMemory aus den letzten zwei fertigen Features
@@ -14,6 +16,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviceText, memoryAdvice, type MemoryAdvice } from "./memory-advice.ts";
+import { skillCalls, skillCallsText, sumSkillCalls, type SkillCalls } from "./skill-calls.ts";
 
 const dataDir = process.env.FACTORY_DATA_DIR ?? "/var/lib/software-factory";
 const argv = process.argv.slice(2);
@@ -49,7 +52,7 @@ const GUARD_TOOLS = new Set(["AskUserQuestion", "EnterPlanMode"]);
 type RunStats = {
   file: string; phase: string; t: string; mode?: string; seconds?: number; oomKill?: number;
   rejectedHelperCmds: number; patternKills: number; maxParallelHelpers: number; verifyRounds: number;
-  onlyViaTests: number | null; guardViolations: string[];
+  onlyViaTests: number | null; guardViolations: string[]; skills: SkillCalls;
 };
 
 function textOf(content: unknown): string {
@@ -71,7 +74,8 @@ function codeOnly(cmd: string): string {
 }
 
 function analyse(path: string, phase: string, issue: number): Omit<RunStats, "file" | "phase" | "t"> {
-  const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+  const text = readFileSync(path, "utf8");
+  const lines = text.split("\n").filter(Boolean);
   let rejectedHelperCmds = 0, patternKills = 0, verifyRounds = 0, running = 0, maxParallelHelpers = 0;
   const helpers = new Set<string>();
   const guardViolations: string[] = [];
@@ -104,7 +108,7 @@ function analyse(path: string, phase: string, issue: number): Omit<RunStats, "fi
     onlyViaTests = reports[reports.length - 1].split("\n")
       .filter((l) => /^[\s|*\-]*\**S-\d+/.test(l) && l.includes("⚠️") && !l.includes("✅")).length;
   }
-  return { rejectedHelperCmds, patternKills, maxParallelHelpers, verifyRounds, onlyViaTests, guardViolations };
+  return { rejectedHelperCmds, patternKills, maxParallelHelpers, verifyRounds, onlyViaTests, guardViolations, skills: skillCalls(text) };
 }
 
 type Metric = { t: string; issue: number; repo: string; phase: string; mode?: string; seconds?: number; oomKill?: number; anonPeakMB?: number | null };
@@ -166,12 +170,20 @@ const summary = features.map((f) => {
     "Folgerunden Abnahme (s)": accepts.slice(1).map((r) => r.seconds ?? "?").join(", ") || "-",
     "Bau 1 (min)": firstBuild?.seconds ? Math.round(firstBuild.seconds / 60) : "-",
     "Verstöße Schutz-Regeln": f.runs.flatMap((r) => r.guardViolations).length,
+    Skills: skillCallsText(sumSkillCalls(f.runs.map((r) => r.skills))),
   };
 });
 
 if (asJson) { console.log(JSON.stringify({ features, summary, memory }, null, 2)); process.exit(0); }
 if (!summary.length) { console.log("Keine archivierten Features im gewählten Bereich."); printMemory(memory); process.exit(0); }
-console.table(summary);
+// Zuerst die Skill-Aufrufe (eine Zeile je Feature bzw. je Lauf): Greift eine Angleichung, sieht man es hier zuerst.
+console.log("Skill-Aufrufe");
+for (const f of features) {
+  if (onlyIssue) for (const r of f.runs) console.log(`  #${f.issue} ${r.t.slice(0, 16).replace("T", " ")} ${r.phase}: ${skillCallsText(r.skills)}`);
+  else console.log(`  #${f.issue}: ${skillCallsText(sumSkillCalls(f.runs.map((r) => r.skills)))}`);
+}
+console.log("");
+console.table(summary.map(({ Skills: _, ...rest }) => rest));
 if (onlyIssue) {
   console.table(features.flatMap((f) => f.runs.map((r) => ({
     lauf: r.t.slice(0, 16).replace("T", " "), phase: r.phase, modus: r.mode ?? "?", min: r.seconds ? Math.round(r.seconds / 60) : "?",
@@ -181,4 +193,5 @@ if (onlyIssue) {
 }
 console.log("Erklärung: abgelehnte Befehle = Ablehnungen des Worktree-Schutzes bei Teil-Agenten; per Muster = pkill/killall/kill $(pgrep …);");
 console.log("Runden Pflicht-Checks = Aufrufe von factory-verify durch den Haupt-Agenten; nur über Tests = Szenarien mit ⚠️ im Abnahmebericht.");
+console.log("Skill-Aufrufe = Skill-Werkzeug und /befehl am Anfang eines Auftrags; Teil-Agenten getrennt. Der /befehl steht erst seit der Zählung im Protokoll.");
 printMemory(memory);

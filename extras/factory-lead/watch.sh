@@ -85,6 +85,7 @@ retro_rules() { # $1 Issue-Nr: Quellen und Zusatzregeln der Retro (eine Quelle f
   local key="${REPO//\//__}__$1"
   cat <<EOF
 Die Sitzungen, um die es geht, sind die Factory-Läufe dieses Features (nicht dieser Chat):
+- Zuerst, bevor du Vorfälle suchst: welche Skills die Läufe aufgerufen haben und wie oft (Teil-Agenten getrennt). Das steht oben in /usr/local/bin/factory-measure --issue $1 und im Feld skills der Zusammenfassungen je Lauf.
 - Protokolle je Lauf, inklusive Teil-Agenten: $DATA_DIR/archive/$key/*.jsonl (stream-json von claude -p; Teil-Agenten erkennst du an parent_tool_use_id). Fehlt das Archiv (ältere Features), nimm die übrigen Quellen.
 - Zusammenfassungen je Lauf: $DATA_DIR/runs/*__${key}__*.json (Ergebnis, Fehlertext, Dauer, Kosten-Gegenwert)
 - Zahlen: /usr/local/bin/factory-measure (Mess-Werkzeug, liest nur Protokolle; --help zeigt die Aufrufe)

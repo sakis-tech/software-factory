@@ -113,6 +113,8 @@ fi
 # `pgrep -f`/`pkill -f` eines Teil-Agenten mit Wörtern aus dem Auftrag trifft Claude Code selbst.
 run_claude() {
   printf '%s' "$1" > /work/step-prompt.md
+  # Den Anfang des Auftrags festhalten: stream-json enthält ihn nicht, ohne ihn ist ein /befehl nicht zählbar (factory-measure, Lauf-Bericht)
+  jq -nc --arg p "$(head -n 1 /work/step-prompt.md | cut -c1-300)" '{type: "factory_step", prompt: $p}' >> /work/claude.jsonl 2>/dev/null || true
   /factory/step.sh claude -p \
     --append-system-prompt-file "$PLAYBOOK" \
     --add-dir "/factory/workflows" \

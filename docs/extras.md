@@ -34,7 +34,8 @@ Projektbezogene Angaben (Repo, lokaler Klon, Vorschau-Adresse) stehen nur in `fa
 
 **Retro nach jedem Merge** (`/mattpocock-skills:retro`). Die Retro ist der einzige Weg, wie die Factory nach einem Feature verbessert wird. Sie wertet die archivierten Läufe, Issue und PR aus und arbeitet nach festen Regeln (Auftrag in `extras/factory-lead/watch.sh`, `retro_rules`):
 
-- Zuerst prüft sie mit `factory-measure`, ob die letzte Handbuch-Änderung gegriffen hat. Gegriffen oder kam nicht vor: bleibt. Nicht gegriffen: Sie legt dem Menschen das Zurücknehmen mit Empfehlung vor.
+- Als Erstes liest sie, welche Skills die Läufe aufgerufen haben (oben in `factory-measure --issue <n>`).
+- Dann prüft sie mit `factory-measure`, ob die letzte Handbuch-Änderung gegriffen hat. Gegriffen oder kam nicht vor: bleibt. Nicht gegriffen: Sie legt dem Menschen das Zurücknehmen mit Empfehlung vor.
 - Das Handbuch (Factory: `workflows/`, `stacks/`; Projekt: `CLAUDE.md`, `CODING_STANDARDS.md`, `docs/stack.md`) ändert sie ohne Freigabe, aber nur nach einem echten Vorfall im Lauf, und schärft dabei die vorhandene Anweisung, statt eine zweite danebenzustellen. Nichts zu tun ist in Ordnung.
 - Jede Änderung trägt eine Notiz in der Commit-Nachricht: Vorfall, Stelle im Protokoll, „Gegriffen heißt: …“. Jede Änderung im Factory-Repo bekommt außerdem eine Zeile in `CHANGELOG.md`.
 - Nie angefasst werden: Die Factory gibt nie selbst frei, der Issue-Text bleibt unverändert, die Abnahme bleibt unabhängig, bei Unklarheit wird gefragt. Die Maschine (`runner/`, `image/`, `scripts/`, `extras/`, Konfiguration) ändert die Automatik nie; alles außerhalb des Handbuchs geht als Vorschlag an den Menschen.

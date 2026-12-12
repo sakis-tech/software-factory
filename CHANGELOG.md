@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Lauf-Bericht und `factory-measure` zeigen, welche Skills ein Lauf wie oft aufgerufen hat, Haupt- und Teil-Agenten getrennt; die Retro liest das zuerst.
 - 2026-12-10: Die Factory misst die Dauer des vollen Prüflaufs und die 10 langsamsten Tests; ist ein Zeitbudget eingetragen (`budgetMinutes`) und überschritten, steht das im Pull Request, und die Projektleitung fragt nach.
 - 2026-12-10: Eine Testarten-Regel legt fest, welcher Test wofür gedacht ist: Browser-Tests nur für echte Nutzerwege und für Verhalten, das sich nur an der gebauten App zeigt, alles andere ohne Browser.
 - 2026-12-10: Der Abgleich nach dem letzten Ticket vergleicht jedes Akzeptanzkriterium zuerst mit der Spec; weicht ein Ticket davon ab, gilt die Spec.

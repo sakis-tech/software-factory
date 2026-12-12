@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { skillCalls } from "../scripts/skill-calls.ts";
 
 export type Config = {
   repos: string[];
@@ -1350,6 +1351,8 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
       ...(flaky ? { flaky: flaky.tests.map((t) => ({ ...t, message: publicText(t.message, 800) })) } : {}),
       ...(timing ? { verify: { ...timing, key: undefined } } : {}),
       turns: result.num_turns ?? null, costUsd: result.total_cost_usd ?? null, errTail, skillsRef: c.skillsRef ?? null,
+      // Welche Skills der Lauf aufgerufen hat (ganzes Protokoll, nicht nur das Ende)
+      skills: skillCalls(readJobFile(join(dir, "claude.jsonl"), 200_000_000) ?? ""),
       memPeakMB: memory.peakMB, anonPeakMB: memory.anonPeakMB ?? null, oomKill: memory.oomKill, oomKilled: c.oomKilled ?? null, oomAt: memory.oomAt ?? [],
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }

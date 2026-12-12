@@ -703,6 +703,27 @@ test("Lauf-Bericht eines Hängers nennt Schritt, letzten Befehl und Dauer der St
   assert.equal(lastCommand("kaputt\n"), null);
 });
 
+// Ein Protokoll mit Skill-Aufrufen: zwei Aufträge mit /befehl, Skill-Werkzeug beim Haupt-Agenten und bei Teil-Agenten, eine kaputte Zeile
+const skillLog = [
+  { type: "factory_step", prompt: "/mattpocock-skills:to-tickets https://x/issues/7\n\nText" },
+  { type: "assistant", message: { content: [{ type: "tool_use", name: "Skill", input: { skill: "mattpocock-skills:code-review", args: "seit main" } }] } },
+  { type: "assistant", parent_tool_use_id: "t1", message: { content: [{ type: "tool_use", name: "Skill", input: { skill: "mattpocock-skills:tdd" } }] } },
+  { type: "assistant", parent_tool_use_id: "t2", message: { content: [{ type: "text", text: "/mattpocock-skills:grilling nur erwähnt" }, { type: "tool_use", name: "Skill", input: { skill: "mattpocock-skills:tdd" } }] } },
+  { type: "factory_step", prompt: "/mattpocock-skills:implement-spec https://x/issues/7" },
+  { type: "factory_step", prompt: "Auftrag ohne Befehl, /mattpocock-skills:pr erst später" },
+  { type: "assistant", message: { content: [{ type: "tool_use", name: "Skill", input: { skill: "mattpocock-skills:pr" } }] } },
+].map((x) => JSON.stringify(x)).join("\n") + "\nkaputt{\n";
+const skillCount = { main: { "mattpocock-skills:to-tickets": 1, "mattpocock-skills:code-review": 1, "mattpocock-skills:implement-spec": 1, "mattpocock-skills:pr": 1 }, helpers: { "mattpocock-skills:tdd": 2 } };
+
+test("Lauf-Bericht nennt die Skill-Aufrufe getrennt nach Haupt- und Teil-Agenten; ohne Aufrufe eine leere Liste", async () => {
+  const r = await finishRun("build", { "status.json": '{"status":"question"}', "claude.jsonl": skillLog + result() });
+  assert.deepEqual(r.report.skills, skillCount);
+  const leer = await finishRun("check", { "status.json": '{"status":"approved"}', "claude.jsonl": result() });
+  assert.deepEqual(leer.report.skills, { main: {}, helpers: {} });
+  const ohne = await finishRun("check", { "status.json": '{"status":"approved"}' });
+  assert.deepEqual(ohne.report.skills, { main: {}, helpers: {} });
+});
+
 test("GitHub beim Auswerten weg: Derselbe Abbruch zählt einmal und behält seinen Grund", async () => {
   for (const [stop, status, cause] of [[hang, "restarted", "hang"], [{ cause: "timeout" as const, problem: "Zeitlimit" }, "failed", "timeout"]] as const) {
     const config = cfg();
@@ -1945,4 +1966,25 @@ test("factory-measure: Speicher-Abschnitt und JSON-Feld nehmen die zwei Features
   const json = JSON.parse(measure("--json", "--issue", "11").stdout);
   assert.deepEqual(json.memory.advice, { kind: "suggest", gb: 8, capGb: 8, setGb: 9, needGb: 8 });
   assert.match(json.memory.text, /von 9 GB auf 8 GB/);
+});
+
+test("factory-measure: Skill-Aufrufe je Lauf und je Feature, alte Protokolle ohne Aufrufe ergeben eine leere Liste", () => {
+  const data = tmp();
+  const dir = join(data, "archive", "o__r__20");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "2026-12-01T10-00-00-000Z__check.jsonl"), "{}\n");
+  writeFileSync(join(dir, "2026-12-01T11-00-00-000Z__build.jsonl"), skillLog);
+  writeFileSync(join(dir, "2026-12-01T12-00-00-000Z__build.jsonl"), skillLog);
+  const measure = (...args: string[]) => spawnSync(process.execPath, [join(import.meta.dirname, "..", "scripts", "factory-measure.ts"), ...args], {
+    env: { ...process.env, FACTORY_DATA_DIR: data, FACTORY_CONFIG: join(data, "fehlt.json") }, encoding: "utf8",
+  });
+  const json = JSON.parse(measure("--json").stdout);
+  const runs = json.features[0].runs;
+  assert.deepEqual(runs[0].skills, { main: {}, helpers: {} });
+  assert.deepEqual(runs[1].skills, skillCount);
+  assert.equal(json.summary[0].Skills, "code-review 2, implement-spec 2, pr 2, to-tickets 2 · Teil-Agenten: tdd 4");
+  const text = measure("--issue", "20");
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /Skill-Aufrufe/);
+  assert.match(text.stdout, /code-review 1, implement-spec 1, pr 1, to-tickets 1 · Teil-Agenten: tdd 2/);
 });
