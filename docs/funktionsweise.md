@@ -72,6 +72,15 @@ Werkzeuge im Job-Image:
 
 Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
 
+## Status-Datei: Tickets und Details
+
+Der Runner schreibt bei jedem Durchgang `<dataDir>/state/runner-status.json`. Board und Statusseite lesen nur diese Datei, damit beide dasselbe zeigen. Die Agenten melden dafür nichts; der Runner liest das Lauf-Protokoll (`claude.jsonl`) stückweise mit.
+
+- Je Lauf (`runs`): Urteil (arbeitet, still, Hänger), dazu `skill` (zuletzt vom Haupt-Agenten aufgerufener Skill oder der Skill des aktuellen Schritts), `taetigkeit` (ein Satz: die letzte erkennbare Aktion, bei Stille „still seit N Min.“), `pruefung` (`gruen`, `rot`, `laeuft` oder leer: ein voller `factory-verify` ist gestartet und sein Ergebnis noch nicht da bzw. das Ergebnis in `verify.json`), `seit` (Beginn des aktuellen Schritts, sonst Start des Laufs) und `tickets`.
+- Je Feature (`features`): die Tickets (Sub-Issues) mit Nummer, Titel, Adresse und Stufe: `open` (noch nicht angefangen), `working` (ein Teil-Agent baut es), `built` (gebaut, wartet: Teil-Agent fertig oder Ticket-Branch im Arbeits-Repo des Jobs), `merging` (ein Merger läuft), `done` (Ticket geschlossen, Merge-Commit „Merge ticket #<n> …“ bzw. „Merge: ticket #<n>“ im Branch `factory/<n>` auf GitHub oder `git merge … ticket/<n>` im Protokoll; in Abnahme und Review alle).
+- Sub-Issues fragt der Runner höchstens alle 5 Minuten bei GitHub ab, die Commits höchstens alle 2 Minuten. Ticket-Branches liest er nur als Dateinamen unter `.git/refs/heads/ticket/` und `packed-refs`; im Arbeits-Repo des Agenten startet er kein `git`.
+- Alle neuen Felder sind optional. Ein Fehler beim Erkennen stört nie einen Lauf.
+
 ## Testarten-Regel
 
 Browser-Tests sind langsam, deshalb gibt es eine Regel, welcher Test wofür gedacht ist: im Browser nur echte Nutzerwege (je Weg Erfolgsfall und wichtigster Fehlerfall), gegen die gebaute App ein Test je Verhalten, das sich nur dort zeigt, alles andere ohne Browser. Sie gilt für neue und geänderte Tests und steht in voller Länge in [`workflows/pocock/testarten.md`](../workflows/pocock/testarten.md). Die Zerlegung nennt zu jedem Akzeptanzkriterium die Testart, die Agenten schreiben die Tests danach, und das Code-Review meldet Verstöße. Eine genauere Fassung in `docs/stack.md` des Projekts geht vor.

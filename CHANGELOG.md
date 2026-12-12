@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Der Runner erkennt Ticket-Stufen, Skill, Tätigkeit, Prüflauf und Beginn des Schritts selbst aus dem Lauf-Protokoll und schreibt sie in seine Status-Datei; die Statusseite liest sie nur noch dort ab.
 - 2026-12-12: Der Wächter kennt nur noch den Weg „ein Chat je Feature“; der Schalter dafür entfällt, ein alter Eintrag wird ignoriert.
 - 2026-12-12: Die Abnahme startet die App im gebauten Stand wie die Vorschau statt den Dev-Server und braucht dafür keinen zusätzlichen Durchgang mehr.
 - 2026-12-12: Altlasten entfernt (alte Labels, Rückweg für ein altes `gh`, Text für andere Abläufe, Prüfung auf geänderte Spec-Dateien), neue Standardwerte 1 Bau gleichzeitig und 360 Minuten, `factory-stats` geht in `factory-measure` auf, und die README nennt im Abschnitt „Bewusst weggelassen“, was mit Absicht fehlt.

@@ -195,7 +195,10 @@ function render(d) {
       <dt>Feature</dt><dd>#${j.issue} ${esc(((d.issues.find((i) => i.number === j.issue) || {}).title || "").replace(/\s*\(.*\)\s*$/, ""))}</dd>
       <dt>Phase</dt><dd>${esc(j.phaseDe || "–")}${j.phase === "build" && j.stepDe ? " · " + esc(j.stepDe) : ""}</dd>
       ${j.summary ? `<dt>Stand</dt><dd>${esc(j.summary)}</dd>` : ""}
-      <dt>Zuletzt</dt><dd>${esc(j.activity || "–")}</dd>
+      <dt>Skill</dt><dd>${esc(j.skill || "–")}</dd>
+      <dt>Tätigkeit</dt><dd>${esc(j.activity || "–")}</dd>
+      <dt>Prüflauf</dt><dd>${j.pruefung ? `<span class="pill ${{ gruen: "ok", rot: "bad", laeuft: "wait" }[j.pruefung] || "idle"}">${{ gruen: "grün", rot: "rot", laeuft: "läuft" }[j.pruefung] || esc(j.pruefung)}</span>` : "–"}</dd>
+      <dt>Seit</dt><dd>${j.seit ? clock(j.seit) + " (" + ago(j.seit, now) + ")" : "–"}</dd>
       <dt>Lebenszeichen</dt><dd><span class="pill ${qlvl}">${sign}</span></dd>
       ${j.restart ? `<dt>Neustart</dt><dd>${esc(j.restart)}</dd>` : ""}
       <dt>CPU</dt><dd>${j.cpu == null ? "–" : j.cpu.toFixed(0) + " %"}</dd>

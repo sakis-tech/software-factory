@@ -998,12 +998,110 @@ test("tick: Status-Datei nennt Zeitpunkt, Läufe und Pause; ein Schreibfehler st
   await w.tick();
   const s = w.status();
   assert.ok(Date.now() - Date.parse(s.at) < 5000);
-  assert.deepEqual(s.runs, [{ repo: "a/b", issue: 7, phase: "build", verdict: "still", quietMinutes: 30, load: null }]);
+  assert.deepEqual(s.runs, [{ repo: "a/b", issue: 7, phase: "build", verdict: "still", quietMinutes: 30, load: null,
+    skill: "", taetigkeit: "still seit 30 Min.", pruefung: "", seit: w.startedAt, tickets: [] }]);
+  assert.deepEqual(s.features, []);
   assert.deepEqual([s.pollSeconds, s.lastRestart, s.pause], [60, null, null]);
   rmSync(join(w.config.dataDir, "state", "runner-status.json"));
   mkdirSync(join(w.config.dataDir, "state", "runner-status.json"));
   await w.tick();
   assert.ok(w.running);
+});
+
+// ---------- Details je Lauf: Tickets, Skill, Tätigkeit, Prüflauf, Seit (aus dem Lauf-Protokoll) ----------
+
+const ev = (o: any) => JSON.stringify(o);
+const say = (ts: string, content: any[], parent: string | null = null) => ev({ type: "assistant", timestamp: ts, parent_tool_use_id: parent, message: { content } });
+const use = (name: string, input: any, id = "x") => ({ type: "tool_use", id, name, input });
+const SUBS = [10, 11, 12, 13, 14, 15, 16].map((n) => ({ number: n, title: `Ticket ${n}`, state: "open", html_url: `https://x/issues/${n}` }));
+/** Bau mit sechs Tickets in allen Stufen und einem Protokoll (ohne Skill und Prüflauf, wenn bare) */
+function detailWorld(o: { bare?: boolean; verify?: { ok: boolean; after: boolean }; fresh?: boolean; label?: string; config?: Partial<Config>; gh?: (cmd: string[]) => string | undefined } = {}) {
+  const lines = [
+    ...(o.bare ? [] : [
+      ev({ type: "factory_step", prompt: "/mattpocock-skills:to-tickets https://x/issues/7" }),
+      say("2026-12-12T07:00:00.000Z", [{ type: "text", text: "Zerlege" }]),
+      ev({ type: "factory_step", prompt: "/mattpocock-skills:implement-spec https://x/issues/7" }),
+    ]),
+    say("2026-12-12T08:00:00.000Z", [{ type: "text", text: "Los geht es" }]),
+    say("2026-12-12T08:01:00.000Z", [use("Agent", { description: "Ticket #11 bauen", run_in_background: true }, "a11")]),
+    say("2026-12-12T08:02:00.000Z", [use("Agent", { description: "Ticket #12 bauen", run_in_background: true }, "a12")]),
+    say("2026-12-12T08:03:00.000Z", [use("Bash", { command: "git status", description: "Stand im Teil-Agenten" })], "a11"),
+    ev({ type: "system", subtype: "task_notification", tool_use_id: "a12", status: "completed" }),
+    say("2026-12-12T08:20:00.000Z", [use("Agent", { description: "Merger Ticket #13", run_in_background: true }, "m13")]),
+    ...(o.bare ? [] : [
+      say("2026-12-12T08:30:00.000Z", [use("Skill", { skill: "mattpocock-skills:code-review" })]),
+      say("2026-12-12T08:40:00.000Z", [use("Bash", { command: "factory-verify > /tmp/verify.log 2>&1", description: "Pflicht-Checks", run_in_background: true })]),
+    ]),
+  ];
+  const w = world({ label: o.label ?? "factory:working", config: { hangMinutes: 20, ...o.config }, gh: (cmd) => {
+    const own = o.gh?.(cmd);
+    if (own !== undefined) return own;
+    if (cmd[0] === "gh" && cmd[1] === "api" && cmd[2] === "repos/a/b/issues/7/sub_issues?per_page=100") return JSON.stringify(SUBS);
+    if (cmd[0] === "gh" && cmd[1] === "api" && cmd[2] === "repos/a/b/commits?sha=factory/7&per_page=100")
+      return JSON.stringify([{ commit: { message: "Merge ticket #10 into factory/7\n\nmehr" } }, { commit: { message: "Merge: ticket #14" } }, { commit: { message: "feat: Ticket 15 vorbereitet" } }]);
+    return undefined;
+  } });
+  const file = join(w.job, "claude.jsonl");
+  writeFileSync(file, lines.join("\n") + "\n");
+  // Ticket-Branch im Arbeits-Repo des Laufs, ohne Teil-Agenten im Protokoll
+  mkdirSync(join(w.job, "repo", ".git", "refs", "heads", "ticket"), { recursive: true });
+  writeFileSync(join(w.job, "repo", ".git", "refs", "heads", "ticket", "16"), "abc\n");
+  writeFileSync(join(w.job, "repo", ".git", "packed-refs"), "# pack-refs\nabc refs/heads/main\n");
+  if (o.verify) {
+    writeFileSync(join(w.job, "verify.json"), JSON.stringify({ ok: o.verify.ok, sha: "s", results: [] }));
+    // nach dem Aufruf von factory-verify geschrieben (fertig) oder davor (läuft noch)
+    const at = o.verify.after ? new Date() : new Date("2026-12-12T08:00:00Z");
+    utimesSync(join(w.job, "verify.json"), at, at);
+  }
+  const old = o.fresh ? new Date() : new Date(Date.now() - 1800_000);
+  utimesSync(file, old, old);
+  return w;
+}
+const stages = (tickets: any[]) => Object.fromEntries((tickets ?? []).map((t: any) => [t.number, t.stage]));
+
+test("tick: Status-Datei nennt je Lauf Tickets mit Stufe, Skill, Tätigkeit, Prüflauf und Seit aus dem Protokoll", async () => {
+  const w = detailWorld();
+  await w.tick();
+  const run = w.status().runs[0];
+  assert.deepEqual(stages(run.tickets), { 10: "done", 11: "working", 12: "built", 13: "merging", 14: "done", 15: "open", 16: "built" });
+  assert.deepEqual(run.tickets[0], { number: 10, title: "Ticket 10", stage: "done", url: "https://x/issues/10" });
+  assert.equal(run.skill, "code-review");
+  assert.equal(run.taetigkeit, "still seit 30 Min.");
+  assert.equal(run.pruefung, "laeuft");
+  assert.equal(run.seit, "2026-12-12T08:00:00.000Z");
+  // Dieselben Tickets je Feature, auch für die Statusseite
+  assert.deepEqual(stages(w.status().features.find((f: any) => f.issue === 7).tickets), stages(run.tickets));
+});
+
+test("tick: Protokoll ohne Skill und ohne Prüflauf ergibt leere Felder; ein fertiger Prüflauf ist grün oder rot; ein arbeitender Lauf nennt seine letzte Tätigkeit", async () => {
+  const bare = detailWorld({ bare: true });
+  await bare.tick();
+  const run = bare.status().runs[0];
+  // Ohne Schritt-Anfang (Prüfung, Abnahme) beginnt der Schritt mit dem Lauf
+  assert.deepEqual([run.skill, run.pruefung, run.seit], ["", "", bare.startedAt]);
+  for (const [ok, want] of [[true, "gruen"], [false, "rot"]] as const) {
+    const w = detailWorld({ verify: { ok, after: true } });
+    await w.tick();
+    assert.equal(w.status().runs[0].pruefung, want);
+  }
+  const before = detailWorld({ verify: { ok: true, after: false } });
+  await before.tick();
+  assert.equal(before.status().runs[0].pruefung, "laeuft", "verify.json älter als der Aufruf: läuft noch");
+  const busy = detailWorld({ fresh: true });
+  await busy.tick();
+  assert.equal(busy.status().runs[0].taetigkeit, "Befehl: Pflicht-Checks");
+});
+
+test("tick: Ticket-Stufen ohne Protokoll und ohne GitHub-Antwort brechen nichts; in Abnahme und Review sind alle Tickets fertig", async () => {
+  const down = detailWorld({ gh: (cmd) => (cmd[1] === "api" && String(cmd[2]).startsWith("repos/a/b/") ? "kaputt" : undefined) });
+  rmSync(join(down.job, "claude.jsonl"));
+  await down.tick();
+  const run = down.status().runs[0];
+  assert.deepEqual([run.tickets, run.skill, run.pruefung], [[], "", ""]);
+  const review = detailWorld({ label: "factory:review" });
+  review.exists = false;
+  await review.tick();
+  assert.deepEqual(Object.values(stages(review.status().features[0].tickets)), Array(7).fill("done"));
 });
 
 // ---------- Wackler ----------
@@ -1938,7 +2036,6 @@ test("Neutralität: jedes Muster findet seine Beispielzeile", () => {
 // Begründete Ausnahmen: je Datei, Regel und Textstück; alles andere in derselben Datei wird weiter geprüft.
 const NEUTRALITY_EXCEPTIONS: { path: string; rule: string; contains: string; why: string }[] = [
   { path: "LICENSE", rule: "urheber-spur", contains: "Copyright (c) 2026", why: "Die MIT-Lizenz verlangt, den Hinweis des ursprünglichen Urhebers zu behalten." },
-  { path: "extras/factory-status/server.py", rule: "nummer-im-kommentar", contains: "Ticket-Nummern in der Beschreibung", why: "Beispiele für die Ticket-Angaben, die die Statusseite auswerten muss." },
 ];
 
 test("Neutralität: das Repo enthält nichts Projekt-Eigenes (Ausnahmen begründet und genutzt)", () => {

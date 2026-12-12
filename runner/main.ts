@@ -4,7 +4,7 @@
 // Er schreibt selbst nie Code. Das macht der Agent im Container.
 
 import {
-  appendFileSync, closeSync, constants, copyFileSync, existsSync, readdirSync, fchownSync, fstatSync, mkdirSync, openSync, readFileSync, readSync,
+  appendFileSync, closeSync, constants, copyFileSync, existsSync, readdirSync, fchownSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync,
   renameSync, rmSync, statSync, writeFileSync, writeSync, chownSync,
 } from "node:fs";
 import { createHash } from "node:crypto";
@@ -652,6 +652,186 @@ export function lastCommand(jsonlTail: string): string | null {
     return redact(detail ? `${call.name}: ${detail}` : String(call.name)).slice(0, 500);
   }
   return null;
+}
+
+// ---------- Details je Lauf: Skill, Tätigkeit, Prüflauf, Seit, Teil-Agenten (aus dem Lauf-Protokoll) ----------
+// Der Runner liest das Protokoll jedes laufenden Containers stückweise mit (nur neue Zeilen) und merkt sich, was er
+// daraus erkennt. Die Agenten melden dafür nichts. Ergebnis steht in der Status-Datei; Board und Statusseite lesen nur sie.
+
+export type TicketStage = "open" | "working" | "built" | "merging" | "done";
+export type Ticket = { number: number; title: string; stage: TicketStage; url: string };
+export type RunDetails = { skill: string; taetigkeit: string; pruefung: "gruen" | "rot" | "laeuft" | ""; seit: string };
+type LogState = {
+  offset: number; skill: string; seit: string; stepPending: boolean; activity: string; verifyAt: number;
+  agents: Map<string, { nums: number[]; merge: boolean; background: boolean }>; finished: Set<string>; merged: Set<number>;
+};
+const logStates = new Map<string, LogState>(); // dataDir + Container-ID → was bisher gelesen wurde
+
+/** Ticket-Nummern in der Beschreibung eines Teil-Agenten: „Ticket #<n>“, „Merger: ticket/<n>“, „Merger: #<n> prüfen“ */
+const AGENT_REF = /(?:ticket\s*[#/]?\s*|#)(\d+)/gi;
+/** Übernahme eines Tickets per Befehl, z. B. „git merge --no-ff -m "…" ticket/<n>“ */
+const MERGE_CMD = /\bgit\s+merge\b[^\n;&|]*?\bticket\/(\d+)/gi;
+/** Merge-Commit eines Tickets: „Merge ticket #<n> into …“, „Merge: ticket #<n>“, „Merge branch 'ticket/<n>' into factory/…“ */
+const MERGE_TITLE = /^\s*merge:?\s+(?:ticket\s*#?(\d+)\b|branch\s+'?ticket\/(\d+)'?\s+into\b)/i;
+/** Voller Prüflauf (gezielte Läufe schreiben kein Ergebnis) */
+const VERIFY_CMD = /(^|[;&|(]\s*|\btimeout\s+\S+\s+)factory-verify(?!\s+--targeted)(\s|$|>)/m;
+const shortText = (t: string, n = 110) => { const x = t.replace(/\s+/g, " ").trim(); return x.length <= n ? x : `${x.slice(0, n - 1)}…`; };
+
+/** Ein Werkzeug-Aufruf in einem Satz, ohne Befehlstexte (nur Beschreibungen) */
+function describeTool(name: string, input: any): string {
+  if (name === "Bash") return `Befehl: ${shortText(String(input?.description || "Shell-Befehl"))}`;
+  const verb: Record<string, string> = { Edit: "Bearbeitet", Write: "Schreibt", Read: "Liest", NotebookEdit: "Bearbeitet" };
+  if (verb[name]) return `${verb[name]}: ${String(input?.file_path ?? "").replace("/work/repo/", "")}`;
+  if (name === "Task" || name === "Agent") return `Teilaufgabe: ${shortText(String(input?.description || input?.subagent_type || ""))}`;
+  if (name === "Skill") return `Skill: ${input?.skill ?? ""}`;
+  if (name === "Monitor") return "Wartet auf einen Hintergrundprozess";
+  return `Werkzeug: ${name}`;
+}
+const skillName = (s: string) => s.replace(/^\//, "").split(/\s/)[0].replace(/^[\w-]+:/, "");
+
+/** Neue Zeilen des Protokolls in den Zustand übernehmen */
+export function readLogLines(st: LogState, text: string) {
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let d: any;
+    try { d = JSON.parse(line); } catch { continue; }
+    if (d.type === "factory_step") {
+      st.stepPending = true;
+      if (typeof d.prompt === "string" && d.prompt.startsWith("/")) st.skill = skillName(d.prompt);
+      continue;
+    }
+    if (st.stepPending && typeof d.timestamp === "string") { st.seit = d.timestamp; st.stepPending = false; }
+    if (d.type === "system" && d.subtype === "task_notification" && !d.owned_by_subagent && typeof d.tool_use_id === "string"
+      && ["completed", "failed", "stopped", "killed"].includes(d.status)) st.finished.add(d.tool_use_id);
+    const content = Array.isArray(d.message?.content) ? d.message.content : [];
+    const main = !d.parent_tool_use_id;
+    if (d.type === "user" && main) {
+      for (const c of content) {
+        const a = c?.type === "tool_result" ? st.agents.get(c.tool_use_id) : undefined;
+        if (a && !a.background) st.finished.add(c.tool_use_id);
+      }
+    }
+    if (d.type !== "assistant") continue;
+    for (const c of content) {
+      if (c?.type === "text" && typeof c.text === "string" && c.text.trim()) st.activity = `Schreibt: ${shortText(c.text)}`;
+      if (c?.type !== "tool_use") continue;
+      const input = c.input ?? {};
+      st.activity = describeTool(String(c.name), input);
+      if (!main) continue;
+      if (c.name === "Skill" && typeof input.skill === "string") st.skill = skillName(input.skill);
+      if (c.name === "Bash") {
+        const cmd = String(input.command ?? ""), desc = String(input.description ?? "");
+        for (const m of [...cmd.matchAll(MERGE_CMD), ...desc.matchAll(MERGE_CMD)]) st.merged.add(Number(m[1]));
+        if (VERIFY_CMD.test(cmd)) st.verifyAt = Date.parse(d.timestamp) || Date.now();
+      }
+      if ((c.name === "Agent" || c.name === "Task") && typeof c.id === "string") {
+        const desc = String(input.description ?? "");
+        const nums = [...desc.matchAll(AGENT_REF)].map((m) => Number(m[1]));
+        if (nums.length) st.agents.set(c.id, { nums, merge: /merg/i.test(desc), background: input.run_in_background === true });
+      }
+    }
+  }
+}
+
+/** Liest die seit dem letzten Mal neuen, vollständigen Zeilen (keine Symlinks; ein neues, kürzeres Protokoll beginnt von vorn). */
+function followLog(cfg: Config, c: Container): LogState {
+  const key = `${cfg.dataDir}|${c.id ?? c.name}@${c.startedAt}`;
+  let st = logStates.get(key);
+  const fresh = (): LogState => ({ offset: 0, skill: "", seit: "", stepPending: false, activity: "", verifyAt: 0, agents: new Map(), finished: new Set(), merged: new Set() });
+  if (!st) { st = fresh(); logStates.set(key, st); }
+  let fd: number;
+  try { fd = openSync(join(jobDir(cfg, c.repo, c.issue), "claude.jsonl"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); } catch { return st; }
+  try {
+    const size = fstatSync(fd).isFile() ? fstatSync(fd).size : 0;
+    if (size < st.offset) { st = fresh(); logStates.set(key, st); }
+    while (st.offset < size) {
+      const buf = Buffer.alloc(Math.min(8_000_000, size - st.offset));
+      const n = readSync(fd, buf, 0, buf.length, st.offset);
+      if (n <= 0) break;
+      const end = buf.subarray(0, n).lastIndexOf(10);
+      if (end < 0) { if (n === buf.length) st.offset += n; break; } // Zeile ohne Ende: später weiterlesen
+      readLogLines(st, buf.subarray(0, end).toString("utf8"));
+      st.offset += end + 1;
+    }
+  } finally { closeSync(fd); }
+  return st;
+}
+
+/** Skill, Tätigkeit, Prüflauf und Seit eines laufenden Containers */
+function runDetails(cfg: Config, c: Container, v: RunVerdict, st: LogState): RunDetails {
+  let pruefung: RunDetails["pruefung"] = "";
+  const dir = jobDir(cfg, c.repo, c.issue);
+  let verifyMtime = 0;
+  try { const s = statSync(join(dir, "verify.json")); if (s.isFile()) verifyMtime = s.mtimeMs; } catch {}
+  if (st.verifyAt && verifyMtime < st.verifyAt) pruefung = "laeuft";
+  else if (verifyMtime >= (Date.parse(c.startedAt) || 0)) pruefung = readJobJson(join(dir, "verify.json"), 2_000_000)?.ok === true ? "gruen" : "rot";
+  const taetigkeit = v.verdict !== "arbeitet" ? `still seit ${v.quietMinutes} Min.` : st.activity;
+  return { skill: st.skill, taetigkeit, pruefung, seit: st.seit || c.startedAt };
+}
+
+// ---------- Ticket-Stufen eines Features ----------
+// Quellen: Sub-Issues und Commits im Branch factory/<n> (GitHub, kurz gehalten), Teil-Agenten im Protokoll des laufenden
+// Laufs, Ticket-Branches im Arbeits-Repo des Jobs (nur die Namen der Branch-Dateien; der Runner startet dort kein git).
+
+const ghCache = new Map<string, { at: number; value: any }>();
+async function ghJson(cfg: Config, args: string[], maxAgeMs: number): Promise<any> {
+  const key = `${cfg.dataDir}|${args.join(" ")}`;
+  const hit = ghCache.get(key);
+  if (hit && Date.now() - hit.at < maxAgeMs) return hit.value;
+  try {
+    const value = JSON.parse(await gh(args));
+    ghCache.set(key, { at: Date.now(), value });
+    return value;
+  } catch (e) {
+    if (hit) return hit.value; // GitHub kurz weg: alten Stand behalten
+    throw e;
+  }
+}
+
+/** Nummern der Ticket-Branches im Arbeits-Repo des Jobs. Folgt keinen Links und liest nur Dateinamen und packed-refs. */
+export function localTicketBranches(repoDir: string): Set<number> {
+  const out = new Set<number>();
+  const isDir = (p: string) => { try { return lstatSync(p).isDirectory(); } catch { return false; } };
+  const git = join(repoDir, ".git");
+  if (!isDir(repoDir) || !isDir(git)) return out;
+  const refs = join(git, "refs"), heads = join(refs, "heads"), dir = join(heads, "ticket");
+  if (isDir(refs) && isDir(heads) && isDir(dir)) {
+    for (const f of readdirSync(dir)) if (/^\d+$/.test(f)) { try { if (lstatSync(join(dir, f)).isFile()) out.add(Number(f)); } catch {} }
+  }
+  for (const m of (readJobFile(join(git, "packed-refs"), 2_000_000) ?? "").matchAll(/ refs\/heads\/ticket\/(\d+)$/gm)) out.add(Number(m[1]));
+  return out;
+}
+
+const TICKET_STAGES = new Set(["approved", "working", "paused", "failed", "accepting", "review"]);
+/** Tickets eines Features mit Stufe, oder null (keine Sub-Issues, noch nicht im Bau, GitHub nicht erreichbar) */
+async function featureTickets(cfg: Config, repo: string, issue: Issue, log: LogState | null): Promise<Ticket[] | null> {
+  const stage = stageOf(issue) ?? "";
+  if (!TICKET_STAGES.has(stage)) return null;
+  let subs: any[];
+  try { subs = await ghJson(cfg, ["api", `repos/${repo}/issues/${issue.number}/sub_issues?per_page=100`], 5 * 60_000); } catch { return null; }
+  if (!Array.isArray(subs) || !subs.length) return null;
+  const allDone = stage === "accepting" || stage === "review";
+  const done = new Set<number>(log?.merged ?? []);
+  if (!allDone) {
+    let commits: any[] = [];
+    try { commits = await ghJson(cfg, ["api", `repos/${repo}/commits?sha=factory/${issue.number}&per_page=100`], 2 * 60_000); } catch {}
+    for (const cm of Array.isArray(commits) ? commits : []) {
+      const m = String(cm?.commit?.message ?? "").split("\n")[0].match(MERGE_TITLE);
+      if (m) done.add(Number(m[1] ?? m[2]));
+    }
+  }
+  const building = new Set<number>(), merging = new Set<number>(), finished = new Set<number>();
+  for (const [id, a] of log?.agents ?? []) {
+    const target = log!.finished.has(id) ? (a.merge ? null : finished) : a.merge ? merging : building;
+    for (const n of a.nums) target?.add(n);
+  }
+  const local = allDone ? new Set<number>() : localTicketBranches(join(jobDir(cfg, repo, issue.number), "repo"));
+  return subs.filter((t) => Number.isInteger(t?.number)).sort((a, b) => a.number - b.number).map((t): Ticket => {
+    const n = t.number;
+    const stage: TicketStage = allDone || t.state === "closed" || done.has(n) ? "done"
+      : merging.has(n) ? "merging" : building.has(n) ? "working" : finished.has(n) || local.has(n) ? "built" : "open";
+    return { number: n, title: String(t.title ?? ""), stage, url: String(t.html_url ?? "") };
+  });
 }
 
 // ---------- Wiederanlauf: eine Regel für alle Abbrüche ohne Ergebnis ----------
@@ -1545,10 +1725,12 @@ async function lostRun(cfg: Config, repo: string, issue: Issue, running: NonNull
 
 // ---------- Status-Datei: das Urteil des Runners für die Statusseite ----------
 
-type RunStatus = { repo: string; issue: number; phase: Phase } & RunVerdict;
+type RunStatus = { repo: string; issue: number; phase: Phase } & RunVerdict & Partial<RunDetails> & { tickets?: Ticket[] };
+/** Was ein Durchgang über Läufe und Features erkennt: Grundlage der Status-Datei (und des Boards) */
+type View = { judged: RunStatus[]; features: { repo: string; issue: number; tickets: Ticket[] }[]; logs: Map<string, LogState> };
 const runnerStatusFile = (cfg: Config) => join(cfg.dataDir, "state", "runner-status.json");
 /** Ersetzt die Status-Datei in einem Zug. Ein Fehler dabei stört nie einen Lauf. */
-async function writeRunnerStatus(cfg: Config, judged: RunStatus[]) {
+async function writeRunnerStatus(cfg: Config, { judged, features }: View) {
   try {
     const file = runnerStatusFile(cfg);
     let lastRestart = lastRestarts.get(cfg.dataDir) ?? null;
@@ -1558,14 +1740,15 @@ async function writeRunnerStatus(cfg: Config, judged: RunStatus[]) {
     const isLive = (r: RunStatus) => live.some((c) => c.repo === r.repo && c.issue === r.issue);
     const fresh = live.filter((c) => !judged.some((r) => r.verdict !== "haenger" && r.repo === c.repo && r.issue === c.issue && r.phase === c.phase))
       .map((c): RunStatus => ({ repo: c.repo, issue: c.issue, phase: c.phase, verdict: "arbeitet", quietMinutes: 0, load: null }));
-    const runs = [...judged.filter((r) => (isLive(r) || r.verdict === "haenger") && !fresh.some((f) => f.repo === r.repo && f.issue === r.issue)), ...fresh];
+    const runs = [...judged.filter((r) => (isLive(r) || r.verdict === "haenger") && !fresh.some((f) => f.repo === r.repo && f.issue === r.issue)), ...fresh]
+      .map((r) => ({ ...r, tickets: features.find((f) => f.repo === r.repo && f.issue === r.issue)?.tickets ?? [] }));
     mkdirSync(join(cfg.dataDir, "state"), { recursive: true });
-    writeFileSync(`${file}.neu`, JSON.stringify({ at: new Date().toISOString(), pollSeconds: cfg.pollSeconds, runs, lastRestart, pause: activeLimitPause(cfg) }));
+    writeFileSync(`${file}.neu`, JSON.stringify({ at: new Date().toISOString(), pollSeconds: cfg.pollSeconds, runs, features, lastRestart, pause: activeLimitPause(cfg) }));
     renameSync(`${file}.neu`, file);
   } catch (e) { log("status:error", { error: String(e) }); }
 }
 
-async function tickRepo(cfg: Config, repo: string, containers: Container[], unfinished: Container[], slots: { free: number }, limitPaused: boolean, skills: SkillsGate) {
+async function tickRepo(cfg: Config, repo: string, containers: Container[], unfinished: Container[], slots: { free: number }, limitPaused: boolean, skills: SkillsGate, view: View) {
   // limitPaused kann in diesem Durchlauf gesetzt werden (Vorsorge), deshalb änderbar
   const issues: Issue[] = (await listOpenIssues(cfg, repo))
     // Sub-Issues (z. B. Tickets aus /to-tickets) sind Teil ihrer Spec und keine eigenen Aufgaben
@@ -1594,6 +1777,15 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], unfi
       rmSync(stateFile(cfg, repo, issue.number), { force: true });
       log("job:done", { repo, issue: issue.number });
     }
+  }
+
+  // Ticket-Stufen je Feature (für Status-Datei und Board). Ein Fehler dabei stört nie einen Lauf.
+  for (const issue of issues) {
+    try {
+      const run = containers.find((c) => c.repo === repo && c.issue === issue.number);
+      const tickets = await featureTickets(cfg, repo, issue, run ? view.logs.get(runKey(run)) ?? null : null);
+      if (tickets) view.features.push({ repo, issue: issue.number, tickets });
+    } catch (e) { log("tickets:error", { repo, issue: issue.number, error: String(e) }); }
   }
 
   for (const issue of issues) {
@@ -1708,15 +1900,17 @@ async function stopRun(cfg: Config, c: Container, stop: Stop) {
 }
 
 async function tick(cfg: Config, skills: SkillsGate = checkSkills(cfg)) {
-  const judged: RunStatus[] = [];
-  try { await tickRuns(cfg, skills, judged); }
-  finally { await writeRunnerStatus(cfg, judged); }
+  const view: View = { judged: [], features: [], logs: new Map() };
+  try { await tickRuns(cfg, skills, view); }
+  finally { await writeRunnerStatus(cfg, view); }
 }
 
-async function tickRuns(cfg: Config, skills: SkillsGate, judged: RunStatus[]) {
+async function tickRuns(cfg: Config, skills: SkillsGate, view: View) {
+  const { judged } = view;
   pruneArchive(cfg);
   let containers = await listContainers();
   for (const id of cpuSamples.keys()) if (!containers.some((c) => c.id === id)) cpuSamples.delete(id);
+  for (const key of logStates.keys()) if (key.startsWith(`${cfg.dataDir}|`) && !containers.some((c) => key === `${cfg.dataDir}|${c.id ?? c.name}@${c.startedAt}`)) logStates.delete(key);
 
   // 1. Beendete Container auswerten, Hänger und zu lange laufende stoppen
   for (const c of containers) {
@@ -1726,7 +1920,10 @@ async function tickRuns(cfg: Config, skills: SkillsGate, judged: RunStatus[]) {
       const jtail = readJobFile(join(jobDir(cfg, c.repo, c.issue), "claude.jsonl"), 500_000) ?? "";
       saveLimits(cfg, parseLimits(jtail)); // laufend: Auslastung und Rücksetzzeiten beider Fenster
       const v = checkRun(cfg, c);
-      judged.push({ repo: c.repo, issue: c.issue, phase: c.phase, ...v });
+      let details: Partial<RunDetails> = {};
+      try { const st = followLog(cfg, c); view.logs.set(runKey(c), st); details = runDetails(cfg, c, v, st); }
+      catch (e) { log("details:error", { repo: c.repo, issue: c.issue, error: String(e) }); }
+      judged.push({ repo: c.repo, issue: c.issue, phase: c.phase, ...v, ...details });
       const minutes = (Date.now() - Date.parse(c.startedAt)) / 60000;
       if (v.verdict === "haenger") {
         // Steht Claude am Limit oder ist das Netz weg, ist das kein Hänger: pausieren
@@ -1753,7 +1950,7 @@ async function tickRuns(cfg: Config, skills: SkillsGate, judged: RunStatus[]) {
 
   // Ein fehlerhaftes Repo darf die anderen nicht blockieren
   for (const repo of cfg.repos) {
-    try { await tickRepo(cfg, repo, containers, unfinished, slots, limitPaused, skills); }
+    try { await tickRepo(cfg, repo, containers, unfinished, slots, limitPaused, skills, view); }
     catch (e) { log("repo:error", { repo, error: String(e) }); }
   }
   // Höchstens einmal im Monat: gibt es einen neueren Skill-Stand? Nur ein Hinweis, blockiert nichts.

@@ -2,7 +2,8 @@
 """Factory-Statusseite: liest nur, ändert nichts an der Factory.
 
 Quellen: systemd (Dienste), journalctl (Runner-Ereignisse), Docker (Job-Container),
-/var/lib/software-factory (Job-Ordner, Metriken), gh (Issue-Status).
+/var/lib/software-factory (Status-Datei des Runners, Job-Ordner, Metriken), gh (Issue-Status).
+Tickets, Skill, Tätigkeit und Prüflauf erkennt der Runner selbst und schreibt sie in seine Status-Datei; die Seite liest sie nur.
 Lauscht nur auf 127.0.0.1; erreichbar über einen Proxy wie `tailscale serve`.
 """
 import json, os, re, subprocess, threading, time
@@ -11,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 PORT = int(os.environ.get("PORT", "4100"))
-DATA = Path("/var/lib/software-factory")
+DATA = Path(os.environ.get("FACTORY_DATA_DIR", "/var/lib/software-factory"))
 CONFIG = Path("/etc/software-factory/config.json")
 HERE = Path(__file__).resolve().parent
 BUSY_LOAD = 0.1        # ab so vielen Kernen im Schnitt rechnet ein stiller Lauf noch (wie im Runner)
@@ -203,280 +204,15 @@ def short(s, n=110):
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
-def describe_tool(t):
-    name, inp = t.get("name", "?"), t.get("input") or {}
-    if name == "Bash":
-        return f"Befehl: {short(inp.get('description') or 'Shell-Befehl')}"
-    if name in ("Edit", "Write", "Read", "NotebookEdit"):
-        verb = {"Edit": "Bearbeitet", "Write": "Schreibt", "Read": "Liest", "NotebookEdit": "Bearbeitet"}[name]
-        p = inp.get("file_path", "")
-        return f"{verb}: {p.replace('/work/repo/', '')}"
-    if name in ("Task", "Agent"):
-        return f"Teilaufgabe: {short(inp.get('description') or inp.get('subagent_type') or '')}"
-    if name == "Skill":
-        return f"Skill: {inp.get('skill', '')}"
-    if name == "Monitor":
-        return "Wartet auf einen Hintergrundprozess"
-    return f"Werkzeug: {name}"
-
-
-def last_activity(jsonl):
-    """Letzte erkennbare Aktion des Agenten (ohne Befehlstexte, nur Beschreibungen)."""
-    for line in reversed(tail_lines(jsonl)):
-        try:
-            d = json.loads(line)
-        except Exception:
-            continue
-        if d.get("type") == "assistant":
-            for c in reversed(d.get("message", {}).get("content", []) or []):
-                if c.get("type") == "tool_use":
-                    return describe_tool(c)
-                if c.get("type") == "text" and c.get("text", "").strip():
-                    return "Schreibt: " + short(c["text"])
-        if d.get("type") == "system" and d.get("subtype") == "task_notification":
-            return "Teilaufgabe abgeschlossen"
-    return None
-
-
-# ---- Tickets (Sub-Issues) eines Features: fertig / in Arbeit / offen ----
-# "Fertig" heißt: Der Code des Tickets ist im Branch des Features angekommen (noch nicht abgenommen/gemergt).
-# Quellen: Sub-Issues (GitHub), Commits im Branch factory/<n>, gestartete Teilaufgaben im Job-Protokoll.
-_tickets_cache = {}   # issue -> {"at", "subs"}
-_commits_cache = {}   # issue -> {"at", "commits"}
-_started_cache = {}   # Pfad -> {"offset", "started"}
-TICKET_REF = re.compile(r"ticket\s*#(\d+)", re.I)
-MERGE_REF = re.compile(r"^\s*merge\s+ticket\s*#?(\d+)", re.I)
-# Agent übernimmt ein Ticket per Befehl, z. B. „git merge --ff-only ticket/107“
-MERGE_CMD = re.compile(r"\bgit\s+merge\b[^\n;&|]*?\bticket/(\d+)", re.I)
-MERGED_DIR = Path("/var/lib/factory-status/merged")
-# Ticket-Nummern in der Beschreibung eines Teil-Agenten: „Ticket #150“, „Merger: ticket/152“, „Merger: #147 prüfen“
-AGENT_REF = re.compile(r"(?:ticket\s*[#/]?\s*|#)(\d+)", re.I)
-STARTED_DIR = Path("/var/lib/factory-status/started")
-# Merge-Commit eines Ticket-Branches, z. B. „Merge branch 'ticket/113' into factory/106“
-MERGE_COMMIT = re.compile(r"^merge branch '?ticket/(\d+)'? into '?factory/", re.I)
-
-
-def started_load(issue_key):
-    try:
-        return {int(k): v for k, v in json.loads((STARTED_DIR / f"{issue_key}.json").read_text()).items()}
-    except Exception:
-        return {}
-
-
-def started_save(issue_key, started):
-    have = started_load(issue_key)
-    if set(started) - set(have):
-        STARTED_DIR.mkdir(parents=True, exist_ok=True)
-        (STARTED_DIR / f"{issue_key}.json").write_text(json.dumps({str(k): v for k, v in {**started, **have}.items()}))
-
-
-def merged_load(issue_key):
-    try:
-        return set(json.loads((MERGED_DIR / f"{issue_key}.json").read_text()))
-    except Exception:
-        return set()
-
-
-def merged_add(issue_key, nums):
-    have = merged_load(issue_key)
-    if nums - have:
-        MERGED_DIR.mkdir(parents=True, exist_ok=True)
-        (MERGED_DIR / f"{issue_key}.json").write_text(json.dumps(sorted(have | nums)))
-WORD = re.compile(r"[a-zäöüß0-9]{3,}")
-
-
-def words(text):
-    text = re.sub(r"^\s*(\w+\([^)]*\)|PROJ-\d+(\s*·\s*\d+)?)\s*:\s*", "", text.strip())
-    return set(WORD.findall(text.lower())) - {"proj", "inkl", "und", "mit", "der", "die", "das", "für", "von", "bei"}
-
-
-def sub_issues(repo, n):
-    c = _tickets_cache.get(n)
-    if c and now() - c["at"] < 300:
-        return c["subs"]
-    out = run(["gh", "api", f"repos/{repo}/issues/{n}/sub_issues?per_page=100"], timeout=20)
-    try:
-        subs = [{"number": i["number"], "title": i["title"], "closed": i["state"] == "closed", "url": i["html_url"]}
-                for i in json.loads(out)]
-        _tickets_cache[n] = {"at": now(), "subs": subs}
-        return subs
-    except Exception:
-        return c["subs"] if c else []
-
-
-def branch_commits(repo, n):
-    c = _commits_cache.get(n)
-    if c and now() - c["at"] < 60:
-        return c["commits"]
-    out = run(["gh", "api", f"repos/{repo}/compare/main...factory/{n}?per_page=250",
-               "--jq", "[.commits[] | {m: .commit.message, t: .commit.committer.date}]"], timeout=20)
-    try:
-        commits = [{"head": x["m"].splitlines()[0], "ts": iso_to_ts(x["t"])} for x in json.loads(out)]
-        _commits_cache[n] = {"at": now(), "commits": commits}
-        return commits
-    except Exception:
-        return c["commits"] if c else []
-
-
-def started_tickets(jsonl):
-    """Tickets, für die der Agent eine Teilaufgabe gestartet hat (liest nur neu dazugekommene Zeilen)."""
-    key = str(jsonl)
-    st = _started_cache.setdefault(key, {"offset": 0, "started": {}, "agents": {}, "finished": set()})
-    try:
-        size = os.path.getsize(jsonl)
-        if size < st["offset"]:
-            st.update(offset=0, started={}, agents={}, finished=set())
-        with open(jsonl, "rb") as f:
-            f.seek(st["offset"])
-            data = f.read()
-        end = data.rfind(b"\n")
-        if end < 0:
-            return st["started"]
-        st["offset"] += end + 1
-        for line in data[:end].decode("utf-8", "replace").splitlines():
-            if '"tool_use"' not in line and '"task_notification"' not in line:
-                continue
-            try:
-                d = json.loads(line)
-            except Exception:
-                continue
-            # Ende eines Teil-Agenten: Meldung im Hintergrund oder Rückgabe im Vordergrund
-            if d.get("type") == "system" and d.get("subtype") == "task_notification" and not d.get("owned_by_subagent"):
-                if d.get("status") in ("completed", "failed", "stopped", "killed") and d.get("tool_use_id"):
-                    st["finished"].add(d["tool_use_id"])
-                continue
-            if d.get("type") == "user" and not d.get("parent_tool_use_id"):
-                for c in (d.get("message", {}).get("content") or []) if isinstance(d.get("message", {}).get("content"), list) else []:
-                    if c.get("type") == "tool_result" and c.get("tool_use_id") in st["agents"] and "Subagent hand-back" in str(c.get("content", ""))[:200]:
-                        st["finished"].add(c["tool_use_id"])
-                continue
-            if d.get("type") != "assistant" or d.get("parent_tool_use_id"):
-                continue
-            for c in d.get("message", {}).get("content", []) or []:
-                if c.get("type") == "tool_use" and c.get("name") == "Bash":
-                    inp = c.get("input") or {}
-                    m = MERGE_REF.search(inp.get("description", "") or "")
-                    nums = {int(m.group(1))} if m else set()
-                    nums |= {int(x) for x in MERGE_CMD.findall(inp.get("command", "") or "")}
-                    nums |= {int(x) for x in MERGE_CMD.findall(inp.get("description", "") or "")}
-                    if nums:
-                        merged_add(Path(key).parent.name, nums)
-                if c.get("type") == "tool_use" and c.get("name") in ("Agent", "Task"):
-                    desc = (c.get("input") or {}).get("description", "") or ""
-                    nums = {int(x) for x in AGENT_REF.findall(desc)}
-                    if nums and c.get("id"):
-                        st["agents"][c["id"]] = {"merge": bool(re.search(r"merg", desc, re.I)), "nums": nums}
-                    m = TICKET_REF.search(desc)
-                    if m:
-                        st["started"].setdefault(int(m.group(1)), iso_to_ts(d.get("timestamp", "")) or now())
-    except Exception:
-        pass
-    return st["started"]
-
-
-def running_agents(jsonl):
-    """Teil-Agenten des laufenden Laufs, die noch nicht zurück sind: ({Tickets im Bau}, {Tickets beim Zusammenführen})."""
-    started_tickets(jsonl)
-    st = _started_cache.get(str(jsonl)) or {}
-    build, merge = set(), set()
-    for tid, a in (st.get("agents") or {}).items():
-        if tid not in st.get("finished", set()):
-            (merge if a["merge"] else build).update(a["nums"])
-    return build, merge
-
-
-_local_cache = {}   # issue -> {"at", "states"}
-
-
-def local_ticket_branches(key, n):
-    """Ticket-Branches im Arbeits-Repo des Laufs, deren Arbeit noch nicht auf GitHub im Feature-Branch ist.
-    Ergebnis {Ticket: "merged"} (lokal schon zusammengeführt, noch nicht hochgeladen) oder {Ticket: "built"}."""
-    c = _local_cache.get(n)
-    if c and now() - c["at"] < 20:
-        return c["states"]
-    repo_dir = DATA / "jobs" / key / "repo"
-    states = {}
-    if (repo_dir / ".git").exists():
-        g = ["git", "-c", "safe.directory=*", "-C", str(repo_dir)]
-        base = f"origin/factory/{n}" if run(g + ["rev-parse", "--verify", "--quiet", f"origin/factory/{n}"]).strip() else "origin/HEAD"
-        for b in run(g + ["for-each-ref", "--format=%(refname:short)", "refs/heads/ticket/"]).split():
-            m = re.match(r"ticket/(\d+)$", b)
-            if not m:
-                continue
-            ahead = run(g + ["rev-list", "--count", f"{base}..{b}"]).strip()
-            if not ahead.isdigit() or int(ahead) == 0:
-                continue
-            merged = subprocess.run(g + ["merge-base", "--is-ancestor", b, f"factory/{n}"], capture_output=True).returncode == 0
-            states[int(m.group(1))] = "merged" if merged else "built"
-    _local_cache[n] = {"at": now(), "states": states}
-    return states
-
-
-def tickets(repo, issue):
-    n, stage = issue["number"], issue["stage"]
-    if stage in ("new", "checking", "question", "rejected"):
-        return None
-    subs = sub_issues(repo, n)
-    if not subs:
-        return None
-    all_done = stage in ("accepting", "review", "done")
-    commits = [] if all_done else branch_commits(repo, n)
-    key = repo.replace("/", "__") + f"__{n}"
-    started = {}
-    if not all_done:
-        # gestartete Tickets über Läufe hinweg merken (ein neuer Lauf beginnt ein neues claude.jsonl)
-        started_save(key, started_tickets(DATA / "jobs" / key / "claude.jsonl"))
-        started = started_load(key)
-    done_at = {}
-    merged = merged_load(repo.replace("/", "__") + f"__{n}")
-    wsets = {t["number"]: words(t["title"]) for t in subs}
-    for c in commits:
-        mc = MERGE_COMMIT.search(c["head"])
-        if mc:
-            done_at.setdefault(int(mc.group(1)), c["ts"])
-            continue
-        if c["head"].lower().startswith("merge") and not TICKET_REF.search(c["head"]):
-            continue
-        m = TICKET_REF.search(c["head"])
-        if m and re.match(r"^\s*merge:?\s+ticket\b", c["head"], re.I):
-            done_at.setdefault(int(m.group(1)), c["ts"])
-            continue
-        cw = words(c["head"])
-        best, score = None, 0
-        for num, tw in wsets.items():
-            common = len(cw & tw)
-            sc = common / max(1, min(len(cw), len(tw)))
-            if common >= 3 and sc > score:
-                best, score = num, sc
-        # nur zuordnen, wenn das Ticket auch gestartet wurde (falls wir das wissen)
-        if best and score >= 0.75 and (not started or best in started):
-            done_at.setdefault(best, c["ts"])
-    jsonl = DATA / "jobs" / key / "claude.jsonl"
-    live = stage == "working"
-    build_now, merge_now = running_agents(jsonl) if (live and not all_done) else (set(), set())
-    local = {} if all_done else local_ticket_branches(key, n)
-    items = []
-    for t in sorted(subs, key=lambda x: x["number"]):
-        num = t["number"]
-        if all_done or t["closed"] or num in done_at or num in merged:
-            state = "done"
-        elif live and (num in merge_now or local.get(num) == "merged"):
-            state = "merging"
-        elif live and num in build_now:
-            state = "working"
-        elif num in local:
-            state = "built"
-        else:
-            state = "open"
-        title = re.sub(r"^\s*PROJ-\d+(\s*·\s*\d+)?\s*:\s*", "", t["title"])
-        items.append({"number": num, "title": title, "state": state, "url": t["url"],
-                      "at": done_at.get(num) if state == "done" else started.get(num) if state == "working" else None})
-    return {"issue": n, "total": len(items), "done": sum(i["state"] == "done" for i in items),
-            "working": sum(i["state"] == "working" for i in items),
-            "built": sum(i["state"] == "built" for i in items),
-            "merging": sum(i["state"] == "merging" for i in items),
-            "open": sum(i["state"] == "open" for i in items), "items": items}
-
+def ticket_panel(feature):
+    """Tickets eines Features aus der Status-Datei, mit Zählung je Stufe (fehlende Felder: leer)."""
+    items = [{"number": t.get("number"), "title": re.sub(r"^\s*PROJ-\d+(\s*·\s*\d+)?\s*:\s*", "", str(t.get("title", ""))),
+              "state": t.get("stage") if t.get("stage") in ("open", "working", "built", "merging", "done") else "open",
+              "url": t.get("url", ""), "at": None} for t in (feature.get("tickets") or []) if isinstance(t, dict)]
+    out = {"issue": feature.get("issue"), "total": len(items), "items": items}
+    for k in ("done", "working", "built", "merging", "open"):
+        out[k] = sum(i["state"] == k for i in items)
+    return out
 
 
 def container_state(name):
@@ -519,7 +255,6 @@ def jobs(repo):
             "status": st.get("status"), "step": st.get("step"), "stepDe": STEP_DE.get(st.get("step"), st.get("step")),
             "phase": st.get("phase"), "phaseDe": PHASE_DE.get(st.get("phase"), st.get("phase")),
             "summary": st.get("summary"), "question": st.get("question"),
-            "activity": last_activity(d / "claude.jsonl"),
             "cpu": cpu_percent(cname) if cs and cs["running"] else None,
         })
     return res
@@ -593,6 +328,8 @@ def build_status():
     rs = runner_status()
     verdicts = {r.get("issue"): r for r in rs["runs"] if r.get("repo") == repo}
     for j in js:
+        r = verdicts.get(j["issue"], {}) if j["running"] else {}
+        j["activity"], j["skill"], j["pruefung"], j["seit"] = r.get("taetigkeit") or None, r.get("skill") or None, r.get("pruefung") or None, iso_to_ts(r.get("seit") or "")
         j["verdict"] = None if rs["problem"] or not j["running"] else verdicts.get(j["issue"], {"verdict": "arbeitet", "quietMinutes": 0, "load": None})
         if j["verdict"]:
             j["verdict"]["busy"] = (j["verdict"].get("load") or 0) >= BUSY_LOAD
@@ -656,14 +393,8 @@ def build_status():
         level, title = "warn", title + " – GitHub gestört"
         detail += " Die Factory erreicht GitHub gerade nicht."
 
-    tix = []
-    for i in iss[:10]:
-        try:
-            tk = tickets(repo, i)
-        except Exception:
-            tk = None
-        if tk and i["stage"] != "done":
-            tix.append(tk)
+    open_issues = {i["number"] for i in iss if i["stage"] != "done"}
+    tix = [ticket_panel(f) for f in (rs.get("features") or []) if isinstance(f, dict) and f.get("repo") == repo and f.get("issue") in open_issues]
 
     return {
         "tickets": tix,

@@ -4,7 +4,7 @@ Unter `extras/` liegen zwei optionale Helfer, die nur lesen bzw. Chats starten. 
 
 ## Statusseite (`extras/factory-status/`)
 
-Zeigt am Handy oder Rechner, ob die Factory arbeitet, hängt oder auf dich wartet. Auf großen Bildschirmen (ab 1100 px Breite) alles ohne Scrollen auf einen Blick (Statusleiste oben, drei Spalten: Lauf und Limits, Aufgaben, Features und Ereignisse; gleiche Ereignisse hintereinander zusammengefasst), auf dem Handy untereinander. Dazu die Aufgaben (Tickets) je Feature in fünf Stufen: noch nicht angefangen, wird gebaut, gebaut und wartet, wird zusammengeführt, fertig. „Gebaut“ und „wird zusammengeführt“ liest sie aus den Ticket-Branches im Arbeits-Repo des Laufs und aus den laufenden Teil-Agenten im Job-Protokoll, „fertig“ aus den Commits auf GitHub.
+Zeigt am Handy oder Rechner, ob die Factory arbeitet, hängt oder auf dich wartet. Auf großen Bildschirmen (ab 1100 px Breite) alles ohne Scrollen auf einen Blick (Statusleiste oben, drei Spalten: Lauf und Limits, Aufgaben, Features und Ereignisse; gleiche Ereignisse hintereinander zusammengefasst), auf dem Handy untereinander. Dazu die Aufgaben (Tickets) je Feature in fünf Stufen (noch nicht angefangen, wird gebaut, gebaut und wartet, wird zusammengeführt, fertig) und zum laufenden Lauf Skill, Tätigkeit, Prüflauf und seit wann der aktuelle Schritt läuft. Das alles erkennt der Runner selbst und schreibt es in seine Status-Datei (`<dataDir>/state/runner-status.json`, [Regeln](funktionsweise.md#status-datei-tickets-und-details)); die Seite liest nur diese Datei, das Board dieselbe. Fehlen die Felder (älterer Runner), bleiben die Angaben leer.
 
 Ein Python-Server ohne Abhängigkeiten auf `127.0.0.1:4100`. Er liest `systemctl`, `journalctl`, `docker` und `gh`. Von außen erreichst du ihn über einen Proxy deiner Wahl, z. B. `tailscale serve`:
 
@@ -14,7 +14,7 @@ systemctl daemon-reload && systemctl enable --now factory-status
 tailscale serve --bg --https=8443 http://127.0.0.1:4100   # Beispiel: nur im eigenen Tailnet erreichbar
 ```
 
-Ampel: Runner aus → rot. Ob ein Lauf arbeitet, still ist oder hängt, entscheidet der Runner ([Hänger und Neustart](funktionsweise.md#hänger-und-neustart)); die Seite zeigt nur sein Urteil: still ohne Rechenlast → gelb, Hänger → rot, dazu „Hänger erkannt, neu gestartet“ mit Uhrzeit. Fehlt die Status-Datei des Runners oder ist sie veraltet → gelb, „Stand unbekannt“. Kein Lauf, aber ein Issue in Rückfrage/Review/Fehler → „Wartet auf dich“. Ein Ticket gilt als fertig, wenn der Haupt-Agent es per „Merge ticket N“ übernommen hat oder ein Commit zum Ticket-Titel passt. Übernommene Tickets merkt sich die Seite in `/var/lib/factory-status/merged/`, damit sie auch nach einem neuen Lauf stimmen. Ohne Verbindung zum Server zeigt die Seite „Keine Verbindung“.
+Ampel: Runner aus → rot. Ob ein Lauf arbeitet, still ist oder hängt, entscheidet der Runner ([Hänger und Neustart](funktionsweise.md#hänger-und-neustart)); die Seite zeigt nur sein Urteil: still ohne Rechenlast → gelb, Hänger → rot, dazu „Hänger erkannt, neu gestartet“ mit Uhrzeit. Fehlt die Status-Datei des Runners oder ist sie veraltet → gelb, „Stand unbekannt“. Kein Lauf, aber ein Issue in Rückfrage/Review/Fehler → „Wartet auf dich“. Ohne Verbindung zum Server zeigt die Seite „Keine Verbindung“.
 
 ## Factory-Wächter (`extras/factory-lead/`)
 
