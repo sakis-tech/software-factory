@@ -5,7 +5,7 @@ Dieses Projekt läuft über die **Software Factory** im Workflow von Matt Pocock
 ## Ablauf
 0. `/init`: einmal zu Beginn. Liest `docs/briefing.md`, legt Vision (`docs/PRD.md`), Stack (`docs/stack.md`), Design (`docs/design-system.md`) und Feature-Karte (`features/INDEX.md`) fest und richtet das Grundgerüst ein. Danach einmal `/mattpocock-skills:setup-matt-pocock-skills`.
 1. `/mattpocock-skills:grill-with-docs`: das Feature im Interview klären. Dabei entstehen `GLOSSARY.md` und bei harten Entscheidungen ADRs unter `docs/adr/`. Commit und Push.
-2. `/mattpocock-skills:to-spec` in derselben Sitzung: Die Spec landet als GitHub Issue mit dem Label `factory`. Die Spec ist der Vertrag.
+2. `/mattpocock-skills:to-spec` in derselben Sitzung: Die Spec landet als GitHub Issue mit dem Label `factory`. Die Spec ist der Vertrag. Unter „Testing Decisions“ nennt sie ausdrücklich die Nahtstellen, an denen getestet wird; ohne sie gibt die Factory die Spec zurück.
 3. Die Factory prüft die Spec, zerlegt sie in Tickets, setzt sie um, öffnet einen Pull Request und lässt ihn unabhängig abnehmen.
 4. Pull Request prüfen (inkl. Vorschau-Link) und mergen.
 

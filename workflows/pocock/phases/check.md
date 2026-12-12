@@ -17,6 +17,7 @@ Ziel: eine klare Entscheidung in wenigen Minuten. **Kein Code, keine Commits, ke
   - Gibt es Widersprüche in der Spec oder zum bestehenden Code oder zu ADRs?
   - Passt es zum Stack in `docs/stack.md`, oder bräuchte es neue Dienste (Datenbank, Login, Bezahlung …), die dort nicht vorgesehen sind?
   - Fehlen Voraussetzungen (ein Feature, das die Spec braucht, ist noch nicht gebaut)?
+  - Nennt „Testing Decisions“ ausdrücklich die **Nahtstellen**, an denen getestet wird (Regel in `/factory/workflows/pocock/testarten.md`)? Fehlen sie → `factory-report rejected "In „Testing Decisions“ fehlen die Nahtstellen, an denen getestet wird." --question "Bitte leg die Nahtstellen lokal mit /mattpocock-skills:grill-with-docs fest und ergänze sie mit /mattpocock-skills:to-spec in „Testing Decisions“. Danach hier kurz kommentieren."`. Das gilt nicht für eine Spec, die die Prüfung schon bestanden hat (Kommentar „Geprüft und freigegeben“ im Verlauf).
 - Entscheidung:
   - **Klein und eindeutig klärbar** (eine Story unklar, eine Entscheidung fehlt) → `question`
   - **Grundlegend nicht baubar** (widersprüchlich, nicht prüfbar, außerhalb des Stacks, Voraussetzung fehlt) → `rejected` mit Grund und dem, was der Mensch ändern muss

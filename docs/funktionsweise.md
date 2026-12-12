@@ -74,6 +74,8 @@ Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
 
 Browser-Tests sind langsam, deshalb gibt es eine Regel, welcher Test wofür gedacht ist: im Browser nur echte Nutzerwege (je Weg Erfolgsfall und wichtigster Fehlerfall), gegen die gebaute App ein Test je Verhalten, das sich nur dort zeigt, alles andere ohne Browser. Sie gilt für neue und geänderte Tests und steht in voller Länge in [`workflows/pocock/testarten.md`](../workflows/pocock/testarten.md). Die Zerlegung nennt zu jedem Akzeptanzkriterium die Testart, die Agenten schreiben die Tests danach, und das Code-Review meldet Verstöße. Eine genauere Fassung in `docs/stack.md` des Projekts geht vor.
 
+**Nahtstellen:** Wo getestet wird, legt die Spec fest: „Testing Decisions“ nennt die Nahtstellen (die öffentlichen Grenzen, an denen getestet wird). Sie gelten als die Abstimmung, die `/mattpocock-skills:tdd` vor dem ersten Test verlangt, darum fragt im Bau niemand nach. Die Prüfung gibt eine neue Feature-Spec ohne Nahtstellen zurück; Specs, die schon bestanden haben, sind nicht betroffen. Die Zerlegung nennt je Ticket die Nahtstelle. Jedes Akzeptanzkriterium muss von einem Test **abgedeckt** sein, also dessen Inhalt prüfen; ein Test darf mehrere abdecken. Der Abgleich nach dem letzten Ticket prüft das und rüstet fehlende Prüfungen nach. Die Regel steht im selben Text wie die Testarten und gilt nur für neue und geänderte Tests.
+
 ## Wenn der Prüflauf rot ist
 
 Hat das Projekt Wiederhol-Befehle eingerichtet (`retest` in `.factory/setup.json`, siehe [Einstellungen](einstellungen.md#projekt-factorysetupjson)), gilt nach einem roten `factory-verify`:
