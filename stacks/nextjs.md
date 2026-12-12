@@ -21,7 +21,7 @@ Gilt, wenn `docs/stack.md` unter „Stack-Packs" `nextjs` nennt.
 ## Tests
 - Unit-/Integrationstests mit Vitest, direkt neben der Quelldatei (`*.test.ts`).
 - E2E mit Playwright unter `tests/`, falls eingerichtet.
-- **Jeder Test muss auch in der vollen Suite bestehen, nicht nur einzeln.** `factory-verify` lässt alle Tests parallel auf einer gemeinsamen Datenbank und unter Last laufen. Deshalb:
+- **Jeder Test muss auch in der vollen Suite bestehen, nicht nur einzeln.** Dort laufen andere Tests daneben, die dieselben Daten anlegen und ändern. Deshalb:
   - Jeder Test legt die Daten, die er prüft, selbst an, mit eindeutigen Namen (z. B. Zeitstempel oder Zufallsanteil). Keine absoluten Zahlen über geteilte Listen („genau 12 Dienste“): Prüfe den Unterschied vor und nach der eigenen Aktion oder filtere auf die eigenen Daten.
   - Gemeinsam genutzte Konten (Test-Admin, Vorschau-Nutzer) legt eine zentrale Hilfsfunktion oder das globale Setup einmal an. Neue Tests melden sich darüber an, statt das Konto selbst zu erzeugen. Sonst legen zwei Tests es gleichzeitig an, und einer scheitert.
   - Die volle Browser-Suite startet auf einer frischen eigenen Datenbank. Steht das noch nicht in `docs/stack.md`, richte es ein: eigener Datenbank-Ordner für den `webServer` der Suite, die Datenbank von `npm run dev` bleibt unberührt.

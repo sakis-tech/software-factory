@@ -2,15 +2,19 @@
 # Macht einen Screenshot einer Seite (headless Chromium) und lädt ihn nach GitHub hoch,
 # damit er im Pull Request angezeigt werden kann. Gibt eine Markdown-Bildzeile aus.
 #
-#   factory-screenshot <url> <name> ["<bildunterschrift>"] [--width 1280] [--height 800]
+#   factory-screenshot <url> <name> ["<bildunterschrift>"] [--width 1280] [--height 800] [--file <anmeldezustand.json>]
+#
+# --file: Anmeldezustand aus Playwright (context.storageState({ path })), für Seiten hinter einer Anmeldung.
+# Gewartet wird auf das Laden der Seite (load), nicht auf Netz-Stille: Seiten mit dauerhaften Verbindungen werden sonst nie fertig.
 set -euo pipefail
 
 URL="${1:?URL fehlt}"; NAME="${2:?Name fehlt}"; CAPTION="${3:-$NAME}"
 shift 2; [ $# -gt 0 ] && [[ "$1" != --* ]] && shift
-WIDTH=1280; HEIGHT=800
+WIDTH=1280; HEIGHT=800; STATE=""
 while [ $# -gt 0 ]; do
-  case "$1" in --width) WIDTH="$2"; shift 2 ;; --height) HEIGHT="$2"; shift 2 ;; *) shift ;; esac
+  case "$1" in --width) WIDTH="$2"; shift 2 ;; --height) HEIGHT="$2"; shift 2 ;; --file) STATE="$2"; shift 2 ;; *) shift ;; esac
 done
+if [ -n "$STATE" ] && [ ! -f "$STATE" ]; then echo "Anmeldezustand fehlt: $STATE (mit context.storageState({ path }) speichern)" >&2; exit 2; fi
 : "${REPO:?}" "${ISSUE:?}"
 
 SLUG=$(echo "$NAME" | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9-' '-' | sed 's/^-//;s/-$//')
@@ -20,14 +24,15 @@ FILE="/work/screenshots/$SLUG.png"
 node -e '
 const { chromium } = require("playwright");
 (async () => {
-  const [url, file, w, h] = process.argv.slice(1);
+  const [url, file, w, h, state] = process.argv.slice(1);
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: +w, height: +h } });
-  await page.goto(url, { waitUntil: "networkidle", timeout: 60000 });
+  const context = await browser.newContext({ viewport: { width: +w, height: +h }, ...(state ? { storageState: state } : {}) });
+  const page = await context.newPage();
+  await page.goto(url, { waitUntil: "load", timeout: 60000 });
   await page.screenshot({ path: file });
   await browser.close();
 })().catch(e => { console.error(e.message); process.exit(1); });
-' "$URL" "$FILE" "$WIDTH" "$HEIGHT"
+' "$URL" "$FILE" "$WIDTH" "$HEIGHT" "$STATE"
 
 # Hochladen auf den Branch "factory-assets" (wird bei Bedarf angelegt)
 ASSET_BRANCH="factory-assets"

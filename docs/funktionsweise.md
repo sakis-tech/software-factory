@@ -63,7 +63,8 @@ Grenzen: Das Schloss gilt für Playwright und Vitest unter Node. Andere Test-Wer
 
 Werkzeuge im Job-Image:
 
-- `factory-mem` zeigt Grenze, belegten und freien Speicher des Containers und die größten Prozesse mit ihrem Arbeitsordner.
+- `factory-screenshot <url> <name> ["<unterschrift>"] [--file <anmeldezustand.json>]` fotografiert eine Seite, sobald sie geladen ist, lädt das Bild auf den Branch `factory-assets` und gibt die Markdown-Zeile aus. Mit `--file` (Anmeldezustand aus Playwrights `storageState`) auch Seiten hinter einer Anmeldung.
+- `factory-mem` zeigt Grenze, belegten und freien Speicher des Containers und die größten Prozesse mit ihrem Arbeitsordner. Die Anweisungen nennen es nur zur Diagnose nach einem Speicher-Abbruch.
 - `factory-cleanup <worktree>` beendet alles, was in diesem Ordner läuft (Dev-Server, Testläufe eines Teil-Agenten). Gewählt wird nur nach dem Arbeitsordner der Prozesse, nie nach Namen im Befehl, und die eigenen Elternprozesse bleiben verschont. Der Merger ruft es vor `git worktree remove` auf.
 - `factory-verify` schreibt die volle Ausgabe jedes Checks nach `/work/verify-logs/<check>.log` und nennt bei Rot diesen Pfad; in `verify.json` stehen nur die letzten 25 Zeilen (Feld `log` mit dem Pfad).
 - Die Abnahme übernimmt ein grünes `factory-verify` aus dem Bau, statt es neu zu starten, wenn es auf demselben Commit lief. Dafür legt der Runner beim Start der Abnahme ein grünes `verify.json` als `verify-build.json` ab.
