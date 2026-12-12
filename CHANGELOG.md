@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Die Retro ändert höchstens eine Sache, zieht eine automatische Prüfung einem Text vor, hält zu jeder Änderung eine messbare Zahl fest, nimmt Wirkungsloses selbst zurück und fragt nur noch bei Kosten, Zeit oder Maschine.
 - 2026-12-12: Ist derselbe Fehler nach dem ersten Reparaturversuch noch da, suchen die Agenten die Ursache mit `diagnosing-bugs`, statt weiter zu raten; nach drei Versuchen bleibt es bei „Fehlgeschlagen“.
 - 2026-12-12: Die Spec nennt unter „Testing Decisions“ die Nahtstellen, an denen getestet wird; jedes Akzeptanzkriterium muss von einem Test abgedeckt sein, ein Test darf mehrere abdecken.
 - 2026-12-12: Ein Issue mit dem Label `bug` wird ohne Tickets repariert: erst die Ursache und ein roter Test, dann die Reparatur; braucht sie neues Verhalten, endet der Bau mit „braucht eine Spec“.

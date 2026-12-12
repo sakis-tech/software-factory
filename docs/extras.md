@@ -35,10 +35,12 @@ Projektbezogene Angaben (Repo, lokaler Klon, Vorschau-Adresse) stehen nur in `fa
 **Retro nach jedem Merge** (`/mattpocock-skills:retro`). Die Retro ist der einzige Weg, wie die Factory nach einem Feature verbessert wird. Sie wertet die archivierten Läufe, Issue und PR aus und arbeitet nach festen Regeln (Auftrag in `extras/factory-lead/watch.sh`, `retro_rules`):
 
 - Als Erstes liest sie, welche Skills die Läufe aufgerufen haben (oben in `factory-measure --issue <n>`).
-- Dann prüft sie mit `factory-measure`, ob die letzte Handbuch-Änderung gegriffen hat. Gegriffen oder kam nicht vor: bleibt. Nicht gegriffen: Sie legt dem Menschen das Zurücknehmen mit Empfehlung vor.
-- Das Handbuch (Factory: `workflows/`, `stacks/`; Projekt: `CLAUDE.md`, `CODING_STANDARDS.md`, `docs/stack.md`) ändert sie ohne Freigabe, aber nur nach einem echten Vorfall im Lauf, und schärft dabei die vorhandene Anweisung, statt eine zweite danebenzustellen. Nichts zu tun ist in Ordnung.
-- Jede Änderung trägt eine Notiz in der Commit-Nachricht: Vorfall, Stelle im Protokoll, „Gegriffen heißt: …“. Jede Änderung im Factory-Repo bekommt außerdem eine Zeile in `CHANGELOG.md`.
-- Nie angefasst werden: Die Factory gibt nie selbst frei, der Issue-Text bleibt unverändert, die Abnahme bleibt unabhängig, bei Unklarheit wird gefragt. Die Maschine (`runner/`, `image/`, `scripts/`, `extras/`, Konfiguration) ändert die Automatik nie; alles außerhalb des Handbuchs geht als Vorschlag an den Menschen.
+- Dann prüft sie an der Zahl aus „Gegriffen heißt“, ob die letzte Handbuch-Änderung gegriffen hat (`factory-measure`, Skill-Liste). Gegriffen oder kam nicht vor: bleibt. Nicht gegriffen: Sie nimmt sie selbst zurück; das ist dann ihre eine Änderung.
+- **Höchstens eine Änderung je Retro**, nur nach einem echten Vorfall im Lauf. Nichts zu tun ist in Ordnung.
+- **Automatische Prüfung vor Text:** Kann eine Lint-Regel, ein Test oder ein Check im Projekt den Vorfall künftig abfangen, ist das die Änderung, und sie macht sie selbst. Sonst schärft sie die vorhandene Anweisung im Handbuch (Factory: `workflows/`, `stacks/`; Projekt: `CLAUDE.md`, `CODING_STANDARDS.md`, `docs/stack.md`), statt eine zweite danebenzustellen. `factory-verify` gilt als Schutzgitter des Projekts; ein Befund „kein Pre-Commit-Hook / keine CI“ entfällt.
+- Jede Änderung trägt eine Notiz in der Commit-Nachricht: Vorfall, Stelle im Protokoll, „Gegriffen heißt: …“ mit einer Zahl aus `factory-measure` oder der Skill-Liste. Jede Änderung im Factory-Repo bekommt außerdem eine Zeile in `CHANGELOG.md`. Der Mensch bekommt je Änderung einen Satz zur Info.
+- **Gefragt wird nur bei Kosten, Zeit oder Maschine**, als Ja oder Nein mit Empfehlung und dem, was bei Nein passiert.
+- Nie angefasst werden: Die Factory gibt nie selbst frei, der Issue-Text bleibt unverändert, die Abnahme bleibt unabhängig, bei Unklarheit wird gefragt. Die Maschine (`runner/`, `image/`, `scripts/`, `extras/`, Konfiguration) ändert die Automatik nie.
 - Speicher: Sie liest den Abschnitt „Speicher“ von `factory-measure`. Bei einem Vorschlag fragt sie den Menschen und setzt `containerMemory` erst nach seinem Ja, nach einer Sicherung der Einstellung. Bei „Maschine zu klein“ nennt sie die zwei Hebel und ändert nichts.
 - Ausgerollt wird nur, wenn kein Lauf aktiv ist.
 
