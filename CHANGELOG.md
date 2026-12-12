@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Ein Bug mit offenen Sub-Issues geht zurück an den Menschen, statt nachzufragen, und die Standards-Quellen des Code-Reviews stehen an einer Stelle im Bau-Kapitel.
 - 2026-12-12: Das Code-Review prüft auch die Regeln der Stack-Packs, die das Projekt nennt, und verweist bei einem Verstoß auf die Regel.
 - 2026-12-12: `/init` führt das Interview mit den Skills `grilling` und `domain-modeling` und legt dabei Glossar und erste Grundsatzentscheidungen an.
 - 2026-12-12: Die Retro ändert höchstens eine Sache, zieht eine automatische Prüfung einem Text vor, hält zu jeder Änderung eine messbare Zahl fest, nimmt Wirkungsloses selbst zurück und fragt nur noch bei Kosten, Zeit oder Maschine.

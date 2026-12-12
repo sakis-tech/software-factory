@@ -11,6 +11,8 @@ Die Factory meldet `architecture`, `diagnosing` und `implementing` selbst. Du me
 
 **Volle Suite und App-Bau** laufen erst im Abschluss: `factory-verify` und Wiederholungs-Nachweise, die die Spec verlangt. Vorher (Tickets, Merger, AK-Abgleich, Code-Review) prüft jeder nur die betroffenen Tests, weil jeder spätere Commit einen früheren vollen Lauf wertlos macht. Einzige Ausnahme: der eine Lauf der ganzen Vitest-Sammlung zu Beginn des AK-Abgleichs, damit Fehler zwischen Tickets vor dem Abschluss auffallen.
 
+**Code-Review** (`mattpocock-skills:code-review`, in jedem Schritt, der es aufruft): Zu den Standards-Quellen gehören `/factory/workflows/pocock/testarten.md` und die Stack-Regeln, also die Stack-Packs, die `docs/stack.md` nennt, unter `/factory/stacks/<name>.md` (lesen, nichts ins Projekt kopieren). Ein Befund bei Verstoß nennt die Regel.
+
 **Ehrlich einschätzen:** Im PR-Text unter „Merge Danger“ offen sagen, was riskant ist und wo du unsicher bist.
 
 **Ende eines Schritts** (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:diagnosing-bugs`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`), genau in dieser Reihenfolge:

@@ -41,9 +41,9 @@ Prüfung, Bau und Abnahme sind getrennte Läufe in eigenen Containern: Neue Issu
 Allein das Label `bug` am Issue wählt den Bug-Weg. Der Runner gibt die Art an jeden Lauf weiter (Zeile `Art` im Auftrag, im Bau `ISSUE_KIND=bug`); der Container fragt sie nicht selbst bei GitHub nach. Ohne Label `factory` wird auch ein Bug nie gebaut.
 
 - **Prüfung:** Passt das Label nicht zum Inhalt, gibt sie das Issue zurück (`rejected`): ohne `bug`, aber ein Fehler → „Label `bug` setzen“; mit `bug`, aber neues Verhalten → „das ist ein Feature, bitte Spec anlegen“. Ein von der Factory gemeldeter wackliger Test ist ein klarer Bug (erwartet: in jedem Lauf grün). Testszenarien schreibt sie wie bei Features.
-- **Bau:** Statt Tickets und Umsetzung ein Schritt **Fehlersuche** (`/mattpocock-skills:diagnosing-bugs`, Board-Schritt „Fehlersuche“, Anweisungen in `workflows/pocock/steps/diagnosing-bugs.md`): Ursache finden, ein Test, der genau das gemeldete Symptom rot zeigt, als eigener Commit, dann die Reparatur als zweiter Commit, Code-Review, Entwurfs-PR. Danach der Abschluss wie bei Features. Hat das Issue schon Sub-Issues, fragt die Factory nach, statt doppelt zu zerlegen.
+- **Bau:** Statt Tickets und Umsetzung ein Schritt **Fehlersuche** (`/mattpocock-skills:diagnosing-bugs`, Board-Schritt „Fehlersuche“, Anweisungen in `workflows/pocock/steps/diagnosing-bugs.md`): Ursache finden, ein Test, der genau das gemeldete Symptom rot zeigt, als eigener Commit, dann die Reparatur als zweiter Commit, Code-Review, Entwurfs-PR. Danach der Abschluss wie bei Features. Hat das Issue schon offene Sub-Issues, gibt die Factory es zurück (`rejected`, Bug oder Feature?), statt doppelt zu zerlegen; nach deinem Kommentar prüft sie neu.
 - **Braucht eine Spec:** Verlangt die Reparatur neues Verhalten oder einen großen Umbau, endet der Bau mit `rejected`. Im Branch liegt höchstens der rote Test, die Fehlersuche steht als Kommentar im Issue.
-- **Danach:** Rückgabe aus der Abnahme und Änderungswunsch laufen mit `/mattpocock-skills:implement`, ein erneuter Versuch und eine Antwort auf eine Rückfrage wieder mit der Fehlersuche.
+- **Danach:** Rückgabe aus der Abnahme, Änderungswunsch und Antwort auf eine Rückfrage laufen wie bei Features mit `/mattpocock-skills:implement`, ein erneuter Versuch wieder mit der Fehlersuche.
 
 ## Ein Schloss für Tests
 
