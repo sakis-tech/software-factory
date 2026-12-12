@@ -68,8 +68,8 @@ Die Factory liest die Datei im Ziel-Repo in jedem Lauf. `/init` legt sie passend
 ```
 
 - `install`: Installation (Standard in der Vorschau: `npm ci`)
-- `dev`: Dev-Server für Tests und Screenshots
-- `preview`: Start der App in der Vorschau. Ohne Angabe: `npm run build && npm run start -- -p $PORT -H 0.0.0.0`.
+- `dev`: Dev-Server für Screenshots im Bau und zum Anschauen von Hand
+- `preview`: Start der App im gebauten Stand, für die Vorschau und die Abnahme. Ohne Angabe: `npm run build && npm run start -- -p $PORT -H 0.0.0.0`.
 - `previewPort` (optional): Port, auf dem die App in der Vorschau läuft, ganze Zahl von 1 bis 65535. Ohne Eintrag `3000`. Die App bekommt ihn als Umgebungsvariable `PORT`. Ein ungültiger Wert (Text, Kommazahl, außerhalb des Bereichs) startet für diesen Stand keine Vorschau; im Log steht `preview:bad-port` mit Feld und Wert. Die Vorschau-Adresse für Menschen ändert sich nicht.
 - `checks`: Pflicht-Checks, die `factory-verify` ausführt. Ein Bau zählt nur, wenn alle grün sind.
 - `retest` (optional): je Check-Name ein Befehl, der nur bestimmte Testdateien prüft, z. B. `"retest": { "test": "node scripts/retest.mjs vitest" }`. Damit gibt es den gezielten Lauf nach Rot ([Funktionsweise](funktionsweise.md#wenn-der-prüflauf-rot-ist)). Ohne Eintrag laufen volle Prüfläufe wie immer. Ein ungültiger Eintrag (kein Text, leer, kein Check mit diesem Namen) gibt eine Meldung, und nichts gilt als geprüft.

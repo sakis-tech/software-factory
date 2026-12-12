@@ -980,6 +980,19 @@ test("tick: ein Label aus der ersten Version wird nicht mehr umgestellt, die Fac
   assert.deepEqual(calls.filter((x) => x.cmd[0] === "gh" && x.cmd[1] === "issue" && x.cmd[2] === "edit").map((x) => x.cmd.join(" ")), []);
 });
 
+test("tick: die Abnahme bekommt den Auftrag, die gebaute App zu starten, nicht den Dev-Server", asRoot, async () => {
+  const w = world({ label: "factory:accepting" });
+  w.exists = false;
+  await w.tick();
+  assert.equal(w.launched?.phase, "accept");
+  assert.ok(w.run.includes("PHASE=accept"));
+  // Zum Auftrag gehört das Kapitel der Phase, das das Startskript für PHASE=accept anfügt
+  const rules = readFileSync(new URL("../workflows/pocock/phases/accept.md", import.meta.url), "utf8");
+  assert.match(rules, /Starte die App im gebauten Stand \(`\.factory\/setup\.json` → `preview`/);
+  assert.doesNotMatch(rules, /→ `dev`/);
+  assert.doesNotMatch(rules, /im gebauten Stand \(Vorschau bzw\./, "kein Extra-Durchgang im gebauten Stand mehr");
+});
+
 test("tick: Status-Datei nennt Zeitpunkt, Läufe und Pause; ein Schreibfehler stört nicht", async () => {
   const w = world({ label: "factory:working", config: { hangMinutes: 20 } });
   await w.tick();

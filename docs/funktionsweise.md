@@ -67,6 +67,7 @@ Werkzeuge im Job-Image:
 - `factory-mem` zeigt Grenze, belegten und freien Speicher des Containers und die größten Prozesse mit ihrem Arbeitsordner. Die Anweisungen nennen es nur zur Diagnose nach einem Speicher-Abbruch.
 - `factory-cleanup <worktree>` beendet alles, was in diesem Ordner läuft (Dev-Server, Testläufe eines Teil-Agenten). Gewählt wird nur nach dem Arbeitsordner der Prozesse, nie nach Namen im Befehl, und die eigenen Elternprozesse bleiben verschont. Der Merger ruft es vor `git worktree remove` auf.
 - `factory-verify` schreibt die volle Ausgabe jedes Checks nach `/work/verify-logs/<check>.log` und nennt bei Rot diesen Pfad; in `verify.json` stehen nur die letzten 25 Zeilen (Feld `log` mit dem Pfad).
+- Die Abnahme prüft die gebaute App (`.factory/setup.json` → `preview`, wie die Vorschau), nicht den Dev-Server, damit sie sieht, was ausgeliefert wird.
 - Die Abnahme übernimmt ein grünes `factory-verify` aus dem Bau, statt es neu zu starten, wenn es auf demselben Commit lief. Dafür legt der Runner beim Start der Abnahme ein grünes `verify.json` als `verify-build.json` ab.
 
 Speicher- und Serverwerte: Empfohlene Werte folgen nach einer Messung.
