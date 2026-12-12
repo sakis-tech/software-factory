@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Der Wächter kennt nur noch den Weg „ein Chat je Feature“; der Schalter dafür entfällt, ein alter Eintrag wird ignoriert.
 - 2026-12-12: Die Abnahme startet die App im gebauten Stand wie die Vorschau statt den Dev-Server und braucht dafür keinen zusätzlichen Durchgang mehr.
 - 2026-12-12: Altlasten entfernt (alte Labels, Rückweg für ein altes `gh`, Text für andere Abläufe, Prüfung auf geänderte Spec-Dateien), neue Standardwerte 1 Bau gleichzeitig und 360 Minuten, `factory-stats` geht in `factory-measure` auf, und die README nennt im Abschnitt „Bewusst weggelassen“, was mit Absicht fehlt.
 - 2026-12-12: Die Anweisungen nennen jeden Hinweis nur noch an einer Stelle, `factory-screenshot` wartet auf das Laden der Seite und fotografiert mit `--file` auch Seiten hinter einer Anmeldung, und `factory-mem` steht nur noch für die Diagnose nach einem Speicher-Abbruch.

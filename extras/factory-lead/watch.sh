@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Factory-Leitung: beobachtet jede Minute die Factory-Issues und startet bei Bedarf
-# einen Projektleiter-Chat (Claude mit Remote Control, sichtbar in der Claude-App).
+# Factory-Leitung: beobachtet jede Minute die Factory-Issues. Ein Chat je Feature (Claude mit Remote Control,
+# sichtbar in der Claude-App) begleitet es von der Spec bis nach dem Merge (one-chat.sh).
 # Einstellungen: /etc/software-factory/factory-lead.env (Vorlage: factory-lead.env.example)
 set -u
 : "${FACTORY_LEAD_REPO:?FACTORY_LEAD_REPO fehlt (z. B. owner/repo)}"
@@ -15,17 +15,14 @@ FACTORY_DIR="${FACTORY_DIR:-/opt/software-factory}"
 # /retro nach jedem Merge (Pococks Skill, Name des Plugin-Befehls). Leer = aus.
 RETRO_CMD="${FACTORY_LEAD_RETRO_CMD-/mattpocock-skills:retro}"
 DATA_DIR="${FACTORY_DATA_DIR:-/var/lib/software-factory}"
-# Retro-Chats beenden, wenn sie so viele Stunden ruhen (jeder hält Speicher, rund 0,4 GB).
+# Ruhende Chats beenden, wenn sie so viele Stunden still sind (jeder hält Speicher, rund 0,4 GB).
 # Der Gesprächsverlauf bleibt erhalten (claude --resume). 0 = nie beenden.
 IDLE_HOURS="${FACTORY_LEAD_IDLE_HOURS:-6}"
 # Live-Update nach dem Merge: Datei im Projekt, die beschreibt, wie ein Update eingespielt wird (z. B. docs/betrieb.md).
-# Gesetzt: Der Retro-Chat erinnert ans Einspielen und bleibt offen, bis der Mensch "Update eingespielt" schreibt.
+# Gesetzt: Der Feature-Chat erinnert nach der Retro ans Einspielen und bleibt offen, bis der Mensch "Update eingespielt" schreibt.
 # Leer = aus.
 LIVE_UPDATE_DOC="${FACTORY_LEAD_LIVE_UPDATE_DOC:-}"
 LIVE_DIR="$STATE_DIR/live-pending"
-# Ein Chat pro Feature: 1 = ein Chat begleitet jedes Feature von der Spec bis nach dem Merge (one-chat.sh),
-# 0 = je Ereignis ein eigener Chat (bisheriger Ablauf). Rückweg: auf 0 setzen, systemctl restart factory-lead.
-ONE_CHAT="${FACTORY_LEAD_ONE_CHAT:-0}"
 mkdir -p "$STATE_DIR/stage" "$STATE_DIR/sessions" "$LIVE_DIR"
 log() { echo "$(date -Is) $*"; }
 
@@ -34,28 +31,11 @@ preview_hint() {
   else echo "Vorschau-Link aus dem Issue bzw. PR"; fi
 }
 
-budget_step() { # $1 Issue-Nr: Frage zum Zeitbudget, wenn ein PR bereit ist (eine Quelle für beide Abläufe)
+budget_step() { # $1 Issue-Nr: Frage zum Zeitbudget, wenn ein PR bereit ist
   echo "Zeitbudget: Lies im neuesten Bau-Bericht mit dem Feld verify ($DATA_DIR/runs/*__${REPO//\//__}__$1__build.json) den Wert verify.overBudget. Ist er true, war der letzte Prüflauf zu lang, und im Pull Request steht dazu ein Vermerk der Factory mit demselben Commit (verify.sha): Frag den Nutzer zusätzlich „ausdünnen oder Budget anheben?“, mit Dauer, Budget, den langsamsten Tests in einem Satz und deiner Empfehlung. Die Antwort setzt du nach dem Merge um: anheben = budgetMinutes in .factory/setup.json, ausdünnen = eigenes Issue. Die Frage hält den Merge nicht auf. Sonst frag nicht, auch wenn im Pull Request ein älterer Vermerk steht."
 }
 
-prompt_for() { # $1 Issue-Nr, $2 Titel, $3 Status
-  cat <<EOF
-Du bist die Projektleitung von $PROJECT_NAME (siehe CLAUDE.md und dein Gedächtnis). Dieser Chat wurde automatisch vom Factory-Wächter gestartet.
-
-Ereignis: Issue #$1 "$2" in $REPO hat jetzt den Factory-Status "$3".
-
-Lies das Issue samt Kommentaren (gh issue view $1 --comments) und handle als Projektleiter:
-- question (Rückfrage): Beantworte sie selbst per Issue-Kommentar, wenn Spec, PRD, Stack, Glossar oder ADRs die Antwort hergeben. Nur bei echten Produktentscheidungen den Nutzer hier im Chat fragen (einfaches Deutsch) und danach antworten.
-- failed (abgebrochen): Ursache suchen (Kommentar, /var/lib/software-factory/runs/, /var/lib/software-factory/jobs/, journalctl -u software-factory), beheben, wenn es im Rahmen der Factory geht, und per Issue-Kommentar einen neuen Versuch starten. Eingriffe außerhalb des Projekts und der Factory vorher mit dem Nutzer klären.
-- rejected (abgelehnt): Begründung lesen, Spec mit dem Nutzer überarbeiten.
-- review (PR bereit): PR, Abnahmebericht und Checks prüfen und dem Nutzer hier kurz auf Deutsch zusammenfassen: was gebaut wurde, ob alles grün ist, $(preview_hint), deine Empfehlung. Gemergt wird nur, wenn der Nutzer zustimmt. Mach vorher im Branch dieses PRs (git fetch, checkout des PR-Branches, zuerst origin/main hineinmergen, damit der PR konfliktfrei bleibt) einen Commit "docs(PROJ-X): Feature-Übersicht und Approved" und push ihn, damit alles mit dem einen Merge mitkommt: Feature in features/INDEX.md auf Approved und im selben Commit die Schritte, die die CLAUDE.md des Projekts für "PR fertig" nennt. Fehlt dort der Abschnitt, gibt es keine weiteren Schritte. Sagt die CLAUDE.md für diesen Fall etwas anderes, gilt die CLAUDE.md. Lege dafür nie einen eigenen Branch oder PR an. $(budget_step "$1")
-- Nach einem Merge: features/INDEX.md nicht mehr ändern (Status kam mit dem PR). Kein zusätzlicher Branch, kein zusätzlicher PR. Erledige die Schritte, die die CLAUDE.md des Projekts für "Nach dem Merge" nennt (fehlt der Abschnitt: keine).
-Schreibe am Ende eine kurze Zusammenfassung für den Nutzer in diesen Chat. Braucht es den Nutzer (Freigabe, Entscheidung), schick ihm zusätzlich eine Push-Benachrichtigung aufs Handy (Tool PushNotification, per ToolSearch laden), damit er es unterwegs mitbekommt.
-Nach einem Merge: Schlag dem Nutzer das nächste Feature aus der Bau-Reihenfolge in features/INDEX.md vor und bitte ihn, in einem neuen Chat "/mattpocock-skills:grill-with-docs" einzugeben und danach in derselben Sitzung "/mattpocock-skills:to-spec" (Ablauf laut $FACTORY_DIR/docs/pocock-workflow.md). Beide Befehle kann nur er starten. /to-factory und /write-spec werden nicht mehr verwendet.
-EOF
-}
-
-live_update_block() { # Hinweis aufs Live-Update für den Retro-Chat; leer, wenn aus oder nichts offen
+live_update_block() { # Hinweis aufs Live-Update für den Feature-Chat nach der Retro; leer, wenn aus oder nichts offen
   [ -n "$LIVE_UPDATE_DOC" ] || return 0
   local open; open=$(cd "$LIVE_DIR" && for n in *; do [ -f "$n" ] && echo "#$n $(cat "$n")"; done)
   [ -n "$open" ] || return 0
@@ -69,19 +49,7 @@ Solange die Dateien da sind, wird dieser Chat nicht automatisch beendet. Nimm di
 EOF
 }
 
-retro_prompt() { # $1 Issue-Nr, $2 Titel
-  cat <<EOF
-$RETRO_CMD Retrospektive für das gerade gemergte Feature #$1 "$2" in $REPO. Dieser Chat wurde nach dem Merge automatisch vom Factory-Wächter gestartet.
-
-$(retro_rules "$1")
-Erledige danach die Schritte, die die CLAUDE.md des Projekts für "Nach dem Merge" nennt (fehlt der Abschnitt: keine).
-Schreib am Ende eine kurze Zusammenfassung in diesen Chat. Schlag dem Nutzer danach das nächste Feature aus der Bau-Reihenfolge in features/INDEX.md vor und bitte ihn, in einem neuen Chat "/mattpocock-skills:grill-with-docs" einzugeben und danach in derselben Sitzung "/mattpocock-skills:to-spec". Beide Befehle kann nur er starten.
-
-$(live_update_block)
-EOF
-}
-
-retro_rules() { # $1 Issue-Nr: Quellen und Zusatzregeln der Retro (eine Quelle für beide Abläufe)
+retro_rules() { # $1 Issue-Nr: Quellen und Zusatzregeln der Retro
   local key="${REPO//\//__}__$1"
   cat <<EOF
 Die Sitzungen, um die es geht, sind die Factory-Läufe dieses Features (nicht dieser Chat):
@@ -116,34 +84,9 @@ start_chat() { # $1 Schlüssel für sessions, $2 Chat-Name, $3 Prompt
   echo "$id" >> "$STATE_DIR/sessions/$1"
 }
 
-act() { # $1 Nr, $2 Titel, $3 Status
-  local name="#$1 $3: ${2:0:40}"
-  local out id
-  out=$(cd "$PROJECT_DIR" && claude --bg --remote-control "$name" --permission-mode auto "$(prompt_for "$1" "$2" "$3")" 2>&1)
-  id=$(echo "$out" | sed -n 's/.*backgrounded · \([0-9a-f]*\).*/\1/p' | head -1)
-  log "issue=$1 status=$3 chat=${id:-FEHLER} $(echo "$out" | tail -1)"
-  [ -n "$id" ] || return 1
-  echo "$id" >> "$STATE_DIR/sessions/$1"
-}
-
-# Scheitert der Start eines Chats, geht das Ereignis nicht verloren. Der alte Stand wird zurückgeschrieben,
-# dann versucht es der nächste Durchgang erneut, höchstens 5-mal je Ereignis.
-retry_later() { # $1 Stand-Datei, $2 alter Stand, $3 Ereignis (für Zähler und Log)
-  local n_file="$STATE_DIR/retries/$(echo "$3" | tr -c 'a-zA-Z0-9-' '_')" n
-  mkdir -p "$STATE_DIR/retries"
-  n=$(( $(cat "$n_file" 2>/dev/null || echo 0) + 1 ))
-  echo "$n" > "$n_file"
-  if [ "$n" -le 5 ]; then
-    if [ -n "$2" ]; then echo "$2" > "$1"; else rm -f "$1"; fi
-    log "$3: Chat-Start fehlgeschlagen, neuer Versuch im nächsten Durchgang ($n/5)"
-  else
-    log "$3: Chat-Start 5-mal fehlgeschlagen, aufgegeben"
-  fi
-}
-
-# Retro-Chats ruhen nach ihrer Arbeit und halten Speicher. Beendet wird ein Chat nur,
+# Hinweis-Chats (neuer Skill-Stand) ruhen nach ihrer Arbeit und halten Speicher. Beendet wird ein Chat nur,
 # wenn Claude Code ihn als ruhend meldet (status idle) und sein Gesprächsprotokoll seit IDLE_HOURS unverändert ist.
-# Chats zu offenen Issues (Rückfrage, Review) bleiben, bis das Issue fertig ist (archive).
+# Feature-Chats räumt reap_features auf (one-chat.sh).
 reap_idle() {
   [ "$IDLE_HOURS" -gt 0 ] 2>/dev/null || return 0
   local agents f id entry status sid cwd jsonl age
@@ -156,8 +99,6 @@ reap_idle() {
       if [ -z "$entry" ]; then sed -i "/^$id\$/d" "$f"; continue; fi  # läuft schon nicht mehr
       status=$(echo "$entry" | jq -r '.status // ""')
       [ "$status" = "busy" ] && continue
-      # Live-Update noch nicht bestätigt: Retro-Chat bleibt offen (siehe LIVE_UPDATE_DOC)
-      if [ -n "$LIVE_UPDATE_DOC" ] && [ -n "$(ls -A "$LIVE_DIR" 2>/dev/null)" ] && [[ "$(basename "$f")" == retro-* ]]; then continue; fi
       sid=$(echo "$entry" | jq -r '.sessionId // ""'); cwd=$(echo "$entry" | jq -r '.cwd // ""')
       jsonl="${HOME:-/root}/.claude/projects/$(echo "$cwd" | sed 's#[/.]#-#g')/$sid.jsonl"
       [ -f "$jsonl" ] || continue
@@ -171,7 +112,7 @@ reap_idle() {
   done
 }
 
-archive() { # $1 Nr: Chats eines fertigen Issues beenden (Gesprächsverlauf bleibt erhalten)
+archive() { # $1 Nr: Chats eines Issues aus der Zeit vor dem Ein-Chat-Weg beenden (Gesprächsverlauf bleibt erhalten)
   local f="$STATE_DIR/sessions/$1" id
   [ -f "$f" ] || return 0
   while read -r id; do claude stop "$id" >/dev/null 2>&1; claude rm "$id" >/dev/null 2>&1; log "issue=$1 chat=$id archiviert"; done < "$f"
@@ -205,7 +146,7 @@ EOF2
 }
 
 # shellcheck source=one-chat.sh
-[ "$ONE_CHAT" = 1 ] && . "$(dirname "$0")/one-chat.sh"
+. "$(dirname "$0")/one-chat.sh"
 
 first=1
 while true; do
@@ -223,34 +164,21 @@ while true; do
     echo "$stage" > "$f"
     log "issue=$nr $old -> $stage"
     if [ "$first" = 1 ] && [ -z "$old" ]; then continue; fi  # Beim allerersten Start nur merken
-    if [ "$ONE_CHAT" = 1 ]; then
-      if [ "$stage" = "done" ]; then
-        archive "$nr"  # Chats aus dem bisherigen Ablauf, falls noch welche offen sind
-        [ -n "$LIVE_UPDATE_DOC" ] && printf '%s\n' "$title" > "$LIVE_DIR/$nr"
-      fi
-      if [ "$stage" = "closed" ]; then
-        archive "$nr"
-        [ -f "$STATE_DIR/sessions/feature-$nr" ] || continue  # nie begleitet: kein Chat nur für "geschlossen"
-      fi
-      stage_event "$nr" "$title" "$old" "$stage" | feature_event "$nr" "$title"
-      continue
+    if [ "$stage" = "done" ]; then
+      archive "$nr"  # Chats aus der Zeit vor dem Ein-Chat-Weg, falls noch welche offen sind
+      [ -n "$LIVE_UPDATE_DOC" ] && printf '%s\n' "$title" > "$LIVE_DIR/$nr"
     fi
-    case "$stage" in
-      question|failed|rejected|review) act "$nr" "$title" "$stage" || retry_later "$f" "$old" "issue=$nr $stage" ;;
-      closed) archive "$nr" ;;
-      # paused (Limit-Pause) bewusst still: der Runner macht von selbst weiter, ein Chat würde selbst am Limit scheitern
-      done)
-        archive "$nr"
-        [ -n "$LIVE_UPDATE_DOC" ] && printf '%s\n' "$title" > "$LIVE_DIR/$nr"
-        if [ -n "$RETRO_CMD" ]; then
-          start_chat "retro-$nr" "#$nr retro: ${title:0:40}" "$(retro_prompt "$nr" "$title")" || retry_later "$f" "$old" "issue=$nr retro"
-        fi ;;
-    esac
+    if [ "$stage" = "closed" ]; then
+      archive "$nr"
+      [ -f "$STATE_DIR/sessions/feature-$nr" ] || continue  # nie begleitet: kein Chat nur für "geschlossen"
+    fi
+    # paused (Limit-Pause) bekommt der Feature-Chat als ℹ️: der Runner macht von selbst weiter
+    stage_event "$nr" "$title" "$old" "$stage" | feature_event "$nr" "$title"
   done < <(echo "$json" | jq -r '.[] | [.number, .state, (.stateReason // "-" | if . == "" then "-" else . end), .title, ([.labels[].name | select(startswith("factory:")) | sub("factory:";"")] | first // "")] | @tsv')
   skills_notice
-  [ "$ONE_CHAT" = 1 ] && ensure_features
-  # Ruhende Retro-Chats alle 10 Durchgänge prüfen
-  tick=$(( ${tick:-0} + 1 )); [ $(( tick % 10 )) -eq 1 ] && { reap_idle; [ "$ONE_CHAT" = 1 ] && reap_features; }
+  ensure_features
+  # Ruhende Chats alle 10 Durchgänge prüfen
+  tick=$(( ${tick:-0} + 1 )); [ $(( tick % 10 )) -eq 1 ] && { reap_idle; reap_features; }
   first=0
   sleep "$INTERVAL"
 done

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Warte-Befehl des Feature-Chats (FACTORY_LEAD_ONE_CHAT=1): wartet, bis der Wächter für das Issue ein neues
+# Warte-Befehl des Feature-Chats: wartet, bis der Wächter für das Issue ein neues
 # Ereignis abgelegt hat, gibt alle neuen Ereignisse aus und merkt sie als gelesen. Nach knapp 2 Stunden ohne
 # Ereignis endet er mit "KEIN EREIGNIS" (Hintergrund-Befehle von Claude Code laufen höchstens 2 Stunden).
 # Aufruf: wait-event.sh <Issue-Nr>

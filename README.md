@@ -66,6 +66,7 @@ Diese Bausteine gab es oder waren geplant; sie fehlen mit Absicht. Bitte nicht o
 - **Alte Labels umstellen** (Status-Labels aus der ersten Version): Kein Issue trägt sie noch, und das Status-Modell ist seitdem gleich.
 - **Rückweg für ein altes `gh`** (ohne Feld `parent`): Das Image und `setup.sh` bringen eine passende Version mit; mit einem zu alten `gh` soll die Factory scheitern statt Sub-Issues still zu übersehen.
 - **Prüfung auf geänderte Spec-Dateien** im Repo: Die Spec ist das Issue; den Issue-Text ändert die Factory nie.
+- **Wächter-Chat je Ereignis** (ein neuer Chat bei jeder Rückfrage, jedem Fehler und nach dem Merge): Ein Chat je Feature begleitet es von der Spec bis zur Retro in einem Fenster; zwei Wege nebeneinander hätten doppelte Regeln gebraucht.
 - **`factory-stats`**: Was es zeigte, zeigt `factory-measure` im Abschnitt „Läufe“; zwei Mess-Befehle zeigten fast dasselbe.
 
 ## Entwickeln

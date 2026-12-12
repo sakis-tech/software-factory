@@ -1,8 +1,7 @@
-# Ein Chat pro Feature (FACTORY_LEAD_ONE_CHAT=1). Wird von watch.sh eingebunden (source).
-# Statt bei jedem Ereignis einen neuen Chat zu starten, legt der Wächter Ereignisse als Dateien unter
-# $STATE_DIR/events/<Issue>/<Nr> ab. Der Feature-Chat wartet darauf mit wait-event.sh im Hintergrund und
-# meldet dem Menschen jeden Schritt (ℹ️) und jede Aufgabe für ihn (👉). So bleibt es ein Fenster in der App.
-# Rückweg: FACTORY_LEAD_ONE_CHAT=0 in factory-lead.env, systemctl restart factory-lead.
+# Ein Chat pro Feature. Wird von watch.sh eingebunden (source).
+# Der Wächter legt jedes Ereignis eines Issues als Datei unter $STATE_DIR/events/<Issue>/<Nr> ab. Der Feature-Chat
+# wartet darauf mit wait-event.sh im Hintergrund und meldet dem Menschen jeden Schritt (ℹ️) und jede Aufgabe für
+# ihn (👉). So bleibt es ein Fenster in der App.
 
 WAIT_CMD="$FACTORY_DIR/extras/factory-lead/wait-event.sh"
 [ "$STATE_DIR" = /var/lib/factory-lead ] || WAIT_CMD="FACTORY_LEAD_STATE_DIR=$STATE_DIR $WAIT_CMD"

@@ -99,7 +99,6 @@ Nur nötig, wenn du den Wächter nutzt ([Extras](extras.md)). Vorlage: [`extras/
 | `FACTORY_LEAD_PREVIEW_URL` | leer | Adresse, unter der du die Vorschau erreichst. Leer: Link aus dem PR. |
 | `FACTORY_LEAD_RETRO_CMD` | `/mattpocock-skills:retro` | Befehl für die Retro nach jedem Merge. Leer = keine Retro. |
 | `FACTORY_LEAD_LIVE_UPDATE_DOC` | leer | Datei im Projekt mit der Update-Anleitung. Gesetzt: Nach dem Merge erinnert der Chat ans Einspielen und bleibt offen, bis der Mensch „Update eingespielt“ schreibt. Leer = aus. |
-| `FACTORY_LEAD_ONE_CHAT` | `0` | `1` = ein Chat begleitet jedes Feature von der Spec bis nach dem Merge; `0` = je Ereignis ein Chat |
 | `FACTORY_LEAD_IDLE_HOURS` | `6` | Ruhende Chats nach so vielen Stunden beenden (Verlauf bleibt). `0` = nie. |
 | `FACTORY_LEAD_INTERVAL` | `60` | Sekunden zwischen zwei Prüfungen |
 | `FACTORY_LEAD_STATE_DIR` | `/var/lib/factory-lead` | Zustand des Wächters |
