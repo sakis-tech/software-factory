@@ -16,6 +16,7 @@ Du bist ein Teil-Agent in der Software Factory. Niemand liest mit, niemand antwo
 - Deine Tests müssen auch in der vollen Suite bestehen: Halte dich an den Abschnitt „Jeder Test muss auch in der vollen Suite bestehen“ im Stack-Pack (`/factory/stacks/<name>.md`, Name laut `docs/stack.md`).
 - Testläufe teilen sich wenige Plätze, ein Browser-Test läuft allein. „Warte auf freien Platz für Tests …“ ist kein Fehler: warten, nicht abbrechen, keinen zweiten Lauf starten.
 - Lange Befehle (Testläufe) laufen im Vordergrund mit dem Bash-Parameter `timeout` bis 600000 ms.
+- **Festgefahren:** Ist derselbe Fehler nach deinem ersten Reparaturversuch noch da, rätst du nicht weiter, sondern suchst die Ursache mit `/mattpocock-skills:diagnosing-bugs`, ohne Rückfragen. Weil: Raten kostet Runden, ein Test, der den Fehler rot zeigt, findet die Ursache. Ein alter Test, der nur manchmal rot ist, zählt nicht als derselbe Fehler. Nach drei Versuchen am selben Fehler hörst du auf und nennst in der Schlussantwort Fehler, Versuche und Vermutungen.
 
 ## Prozesse
 

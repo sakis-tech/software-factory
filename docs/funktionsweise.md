@@ -87,6 +87,8 @@ Hat das Projekt Wiederhol-Befehle eingerichtet (`retest` in `.factory/setup.json
 
 Ohne `retest` laufen volle Prüfläufe ohne diese Regeln, `--targeted` meldet, dass es nicht eingerichtet ist.
 
+**Festgefahren:** Ist derselbe Fehler nach dem ersten Reparaturversuch noch da, sucht der Agent die Ursache mit `/mattpocock-skills:diagnosing-bugs`, statt weiter zu raten (Regel 8 im Playbook, für Teil-Agenten im Zettel). Das gilt in jedem Schritt des Baus. Nach drei Versuchen am selben Fehler endet der Bau weiter mit `failed`. Wackler zählen nicht als derselbe Fehler.
+
 ### Wackler
 
 Ein Wackler ist ein alter Test, der nur manchmal rot ist. Nur `factory-verify` stuft ihn so ein, nie ein Agent, und nur im Bau und mit `retest`. Nach einem roten vollen Lauf prüft es der Reihe nach, ohne Code-Änderung:

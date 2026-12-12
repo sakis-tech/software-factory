@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Ist derselbe Fehler nach dem ersten Reparaturversuch noch da, suchen die Agenten die Ursache mit `diagnosing-bugs`, statt weiter zu raten; nach drei Versuchen bleibt es bei „Fehlgeschlagen“.
 - 2026-12-12: Die Spec nennt unter „Testing Decisions“ die Nahtstellen, an denen getestet wird; jedes Akzeptanzkriterium muss von einem Test abgedeckt sein, ein Test darf mehrere abdecken.
 - 2026-12-12: Ein Issue mit dem Label `bug` wird ohne Tickets repariert: erst die Ursache und ein roter Test, dann die Reparatur; braucht sie neues Verhalten, endet der Bau mit „braucht eine Spec“.
 - 2026-12-12: Lauf-Bericht und `factory-measure` zeigen, welche Skills ein Lauf wie oft aufgerufen hat, Haupt- und Teil-Agenten getrennt; die Retro liest das zuerst.
