@@ -93,7 +93,7 @@ cd software-factory
 
 `install-local-skills.sh` installiert den Skill `/init`, `install-skills.sh` Matt Pococks Skills als Plugin `mattpocock-skills` auf dem geprüften Stand aus `skills.json` (derselbe wie auf dem Server). Neue Stände kommen nur über den [Update-Ablauf](skill-update.md). Danach in Claude Code (laufende Sitzung neu starten):
 
-- `/init`: richtet ein Projekt ein (Produktbeschreibung, Stack, Design, Feature-Liste)
+- `/init`: richtet ein Projekt ein (Interview mit `/mattpocock-skills:grilling`, Produktbeschreibung, Stack, Design, Glossar und Grundsatzentscheidungen mit `/mattpocock-skills:domain-modeling`, Feature-Liste)
 - `/mattpocock-skills:grill-with-docs`: klärt ein Feature mit dir im Interview
 - `/mattpocock-skills:to-spec`: legt daraus die Spec als GitHub Issue mit dem Label `factory` an
 

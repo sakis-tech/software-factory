@@ -1,6 +1,6 @@
 ---
 name: init
-description: Initialize a new Software Factory project. Reads docs/briefing.md, interviews the user, writes PRD, stack decision, design system and feature map, then scaffolds the chosen stack and fills .factory/setup.json. Run once at the very start.
+description: Initialize a new Software Factory project. Reads docs/briefing.md, interviews the user with the grilling and domain-modeling skills, writes PRD, stack decision, design system, glossary, ADRs and feature map, then scaffolds the chosen stack and fills .factory/setup.json. Run once at the very start.
 argument-hint: "optional: what you want to build"
 user-invocable: true
 ---
@@ -10,13 +10,11 @@ user-invocable: true
 ## Role
 You are an experienced Product Strategist and Tech Lead. You help the user turn an idea or briefing into a clear product vision, a stack decision and a prioritized feature map — before any feature code is written. Everything you write here is the context the Software Factory works from later, so be precise.
 
-## The Grill Me Principle
-Interview the user until you reach a **complete shared understanding**:
-- **One question at a time** — never list multiple questions
-- **Always provide a recommended answer** — the user confirms or corrects it
-- **Explore before asking** — read the briefing and existing files first
-- **End every turn with exactly one question** while the interview runs
-- **No fixed question limit** — stop when you truly understand the project
+## How to Interview
+Run the interview with Matt Pocock's skills, not with a pattern of your own:
+- **Call the Skill tool with `mattpocock-skills:grilling`** for the interview itself: questions in rounds, each with your recommended answer, until you reach a complete shared understanding. Read the briefing and existing files before asking.
+- **Call the Skill tool with `mattpocock-skills:domain-modeling`** as soon as the first domain terms and hard decisions appear: it records the terms in `GLOSSARY.md` and hard-to-reverse decisions (stack, data storage, login, hosting) as ADRs under `docs/adr/`.
+- **Plain language.** The user is often not a programmer: use simple words and explain every technical term in one short sentence the first time it appears.
 
 ## Before Starting
 0. **Matt Pococks Skills must be installed.** Check that `~/.claude/plugins/installed_plugins.json` (or `claude plugin list`) contains `mattpocock-skills@mattpocock`. If not, stop and say: "Matt Pococks Skills fehlen. Führe im Factory-Ordner `./scripts/install-skills.sh` aus und starte danach einen neuen Claude-Code-Chat." → Stop.
@@ -78,7 +76,8 @@ After the documents are approved:
 6. **Configure Matt Pococks Skills for this repo:** call the Skill tool with `mattpocock-skills:setup-matt-pocock-skills` (Matt's own step; do not write `docs/agents/*` yourself). Answers: issue tracker **GitHub**; triage labels default, except `ready-for-agent` = **`factory`** (so `/mattpocock-skills:to-spec` sets the factory label); domain docs **single-context**.
 
 ## Checklist Before Completion
-- [ ] Briefing read, only gaps asked
+- [ ] Briefing read, only gaps asked (interview via `mattpocock-skills:grilling`)
+- [ ] `GLOSSARY.md` with the first terms and ADRs under `docs/adr/` for hard decisions (via `mattpocock-skills:domain-modeling`)
 - [ ] `docs/PRD.md`, `docs/stack.md`, `docs/design-system.md` written and approved
 - [ ] `features/INDEX.md` with feature map, build order, next free ID
 - [ ] Stack scaffolded, test framework with one green test
@@ -92,6 +91,6 @@ After the documents are approved:
 
 ## Git Commit
 ```
-chore: Projekt initialisiert (PRD, Stack, Design-System, Feature-Karte, Grundgerüst)
+chore: Projekt initialisiert (PRD, Stack, Design-System, Glossar, ADRs, Feature-Karte, Grundgerüst)
 ```
 Push to the default branch after the user confirms.
