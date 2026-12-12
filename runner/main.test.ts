@@ -11,7 +11,7 @@ import {
   parseMemory, mergeMemory,
   runVerdict, lastCommand, type CpuSample,
   activeLimitPause, agentLimits, archiveRun, backoffMs, resumeMode, buildPrompt, limitHit, limitPauseUntil, loadLimits, networkBackoffMs, networkHit, NETWORK_WAIT_MS, nearlyExhausted, parseLimits, saveLimits, LIMIT_RESUME_BUFFER_MS, LIMIT_UNKNOWN_WAIT_MS, caddyConfig, previewLink, previewPort, e2eEnv, humanCommentsSinceFactory, unreadHumanComments, latestCommentAt, lastFactoryMarker, readJobFile, redact,
-  reworksSinceApproval, setFactoryLogin, writeJobFile, skillsGate, skillsUpdateDue, skillsUpdateNext, type Config,
+  reworksSinceApproval, setFactoryLogin, writeJobFile, loadConfig, skillsGate, skillsUpdateDue, skillsUpdateNext, type Config,
 } from "./main.ts";
 import { memoryAdvice, parseMemoryMB } from "../scripts/memory-advice.ts";
 
@@ -517,7 +517,6 @@ let fakeOut: ((cmd: string[]) => string | undefined) | null = null; // eigene An
     }
     if (cmd[0] === "gh" && cmd[1] === "issue" && cmd[2] === "view") out = JSON.stringify(issue([]));
     if (cmd[0] === "gh" && cmd[1] === "api" && String(cmd[2]).includes("/git/ref/heads/")) out = headSha + "\n";
-    if (cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "diff") out = "src/app/page.tsx\n";
     const custom = fakeOut?.(cmd);
     if (custom !== undefined) out = custom;
     return {
@@ -572,6 +571,26 @@ test("Bau mit grünen Checks auf dem gepushten Commit geht in die Abnahme", asyn
   const r = await finishRun("build", { "status.json": '{"status":"accepting","pr":"https://x/pull/1"}', "verify.json": verify, "claude.jsonl": result() });
   assert.equal(r.metric.status, "accepting");
   assert.equal(r.failedComment, "");
+});
+
+test("Ein Pull Request, der eine Spec-Datei unter features/ ändert, geht trotzdem in die Abnahme (die Spec ist das Issue)", async () => {
+  const verify = JSON.stringify({ sha: headSha, ok: true, results: [{ name: "lint", exit: 0 }] });
+  fakeOut = (cmd) => cmd[0] === "gh" && cmd[1] === "pr" && cmd[2] === "diff" ? "features/beispiel/spec.md\nsrc/a.ts\n" : undefined;
+  try {
+    const r = await finishRun("build", { "status.json": '{"status":"accepting","pr":"https://x/pull/1"}', "verify.json": verify, "claude.jsonl": result() });
+    assert.equal(r.metric.status, "accepting");
+    assert.equal(r.failedComment, "");
+  } finally { fakeOut = null; }
+});
+
+test("Standardwerte ohne Einstellung: 1 Bau gleichzeitig, 360 Minuten Zeitgrenze", () => {
+  const file = join(tmp(), "config.json");
+  writeFileSync(file, JSON.stringify({ repos: ["a/b"] }));
+  const c = loadConfig(file);
+  assert.deepEqual([c.maxParallel, c.jobTimeoutMinutes], [1, 360]);
+  // Die Beispiel-Einstellung nennt dieselben Werte
+  const example = JSON.parse(readFileSync(join(import.meta.dirname, "..", "factory.config.example.json"), "utf8"));
+  assert.deepEqual([example.maxParallel, example.jobTimeoutMinutes], [1, 360]);
 });
 
 test("Metriken: Zahl der vollen Prüfläufe je Bau, sonst leer", async () => {
@@ -950,6 +969,15 @@ test("tick: jeder neue Lauf beginnt mit leerem Zähler und leerer roter Liste f�
   await w.tick();
   assert.equal(w.launched?.phase, "build");
   for (const f of ["verify-runs", "verify-red.json"]) assert.ok(!existsSync(join(w.job, f)), f);
+});
+
+test("tick: ein Label aus der ersten Version wird nicht mehr umgestellt, die Factory fasst das Issue nicht an", async () => {
+  const w = world({ label: "factory:triage" });
+  w.exists = false;
+  await w.tick();
+  assert.equal(w.label, "factory:triage");
+  assert.equal(w.launched, null);
+  assert.deepEqual(calls.filter((x) => x.cmd[0] === "gh" && x.cmd[1] === "issue" && x.cmd[2] === "edit").map((x) => x.cmd.join(" ")), []);
 });
 
 test("tick: Status-Datei nennt Zeitpunkt, Läufe und Pause; ein Schreibfehler stört nicht", async () => {

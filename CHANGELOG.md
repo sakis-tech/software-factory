@@ -2,6 +2,7 @@
 
 Neueste Einträge oben. Je Änderung eine Zeile: Datum und ein Satz.
 
+- 2026-12-12: Altlasten entfernt (alte Labels, Rückweg für ein altes `gh`, Text für andere Abläufe, Prüfung auf geänderte Spec-Dateien), neue Standardwerte 1 Bau gleichzeitig und 360 Minuten, `factory-stats` geht in `factory-measure` auf, und die README nennt im Abschnitt „Bewusst weggelassen“, was mit Absicht fehlt.
 - 2026-12-12: Die Anweisungen nennen jeden Hinweis nur noch an einer Stelle, `factory-screenshot` wartet auf das Laden der Seite und fotografiert mit `--file` auch Seiten hinter einer Anmeldung, und `factory-mem` steht nur noch für die Diagnose nach einem Speicher-Abbruch.
 - 2026-12-12: Ein Bug mit offenen Sub-Issues geht zurück an den Menschen, statt nachzufragen, und die Standards-Quellen des Code-Reviews stehen an einer Stelle im Bau-Kapitel.
 - 2026-12-12: Das Code-Review prüft auch die Regeln der Stack-Packs, die das Projekt nennt, und verweist bei einem Verstoß auf die Regel.

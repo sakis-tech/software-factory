@@ -34,7 +34,7 @@ Eigener Docker-Container pro Lauf
 - **Lokaler Skill** (`local-skills/init`): Projekt aufsetzen inkl. Stack.
 - **Startpaket** (`template/`): Grundgerüst neuer Projekte, das `scripts/new-project.sh` hineinlegt.
 
-Prüfung, Bau und Abnahme sind getrennte Läufe in eigenen Containern: Neue Issues werden sofort geprüft, gebaut wird, sobald ein Platz frei ist. Ein Bau zählt nur, wenn `factory-verify` auf genau dem gepushten Commit grün ist und die Spec unverändert bleibt. Besteht die Abnahme nach `maxReworks` Runden nicht, landet der PR mit „Abnahme nicht bestanden“ beim Menschen, nie als bestanden.
+Prüfung, Bau und Abnahme sind getrennte Läufe in eigenen Containern: Neue Issues werden sofort geprüft, gebaut wird, sobald ein Platz frei ist. Ein Bau zählt nur, wenn `factory-verify` auf genau dem gepushten Commit grün ist. Besteht die Abnahme nach `maxReworks` Runden nicht, landet der PR mit „Abnahme nicht bestanden“ beim Menschen, nie als bestanden.
 
 ## Bug-Weg
 
@@ -187,23 +187,17 @@ Es gibt genau einen Stand von Matt Pococks Skills, für Chats und Factory-Läufe
 
 ## Messen
 
-Jeder Lauf wird mit Dauer, Schritten und Ergebnis in `<dataDir>/metrics.jsonl` festgehalten. Auswertung auf dem Server:
+Jeder Lauf wird mit Dauer, Schritten und Ergebnis in `<dataDir>/metrics.jsonl` festgehalten. Ausgewertet wird mit einem Befehl, `factory-measure` (liest nur die archivierten Protokolle und `metrics.jsonl`):
 
 ```bash
-factory-stats                          # alles
-factory-stats --tage 7                 # letzte Woche
-factory-stats --seit 2026-11-20        # ab einem Datum, z. B. seit einer Änderung
+factory-measure                          # eine Zeile je Feature, dazu alle Läufe
+factory-measure --issue 42               # dazu je Lauf eine Zeile
+factory-measure --tage 7                 # Läufe der letzten Woche
+factory-measure --seit 2026-11-20 --bis 2026-11-27   # Zeitraum, z. B. vor/nach einer Änderung
+factory-measure --repo name --json       # nur ein Repo, Rohdaten als JSON
 ```
 
-Weil jede Aufgabe denselben Ablauf durchläuft, siehst du so, ob eine Änderung am Handbuch, an den Skills oder am Modell etwas bringt: Laufzeit pro Aufgabe, Anteil Rückfragen, wie oft die Abnahme beim ersten Mal besteht.
-
-Genauer je Feature misst `factory-measure` (liest nur die archivierten Protokolle und `metrics.jsonl`):
-
-```bash
-factory-measure                   # eine Zeile je Feature
-factory-measure --issue 42        # dazu je Lauf eine Zeile
-factory-measure --seit 2026-12-01 --json
-```
+Der Abschnitt **„Läufe“** zählt alle Läufe im gewählten Zeitraum (Prüfung, Bau, Abnahme). Weil jede Aufgabe denselben Ablauf durchläuft, siehst du so, ob eine Änderung am Handbuch, an den Skills oder am Modell etwas bringt: Laufzeit pro Aufgabe, Anteil Rückfragen, wie oft die Abnahme beim ersten Mal besteht, Neustarts, Fehlschläge und Kosten-Gegenwert.
 
 Ganz oben stehen die **Skill-Aufrufe**: je Feature (mit `--issue` je Lauf), welche Skills wie oft aufgerufen wurden, Teil-Agenten getrennt. Es zählen Aufrufe über das Skill-Werkzeug und der `/befehl` am Anfang eines Auftrags. Den Auftragsanfang schreibt das Startskript als Zeile `factory_step` ins Protokoll, weil stream-json ihn nicht enthält; in älteren Protokollen fehlen darum die `/befehle`. Dieselbe Zählung steht im Lauf-Bericht (`runs/*.json`, Feld `skills` mit `main` und `helpers`, je Skill-Name die Anzahl). So lässt sich prüfen, ob eine Änderung am Ablauf greift.
 

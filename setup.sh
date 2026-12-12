@@ -94,11 +94,11 @@ say "Matt Pococks Skills (Plugin auf dem geprüften Stand aus skills.json)"
 SKILLS_OK=1
 ./scripts/install-skills.sh || SKILLS_OK=0
 
-say "Befehle factory-stats und factory-measure einrichten"
-for t in stats measure; do
-  printf '#!/bin/sh\nexec /root/.bun/bin/bun %s/scripts/factory-%s.ts "$@"\n' "$FACTORY_DIR" "$t" > /usr/local/bin/factory-$t
-  chmod +x /usr/local/bin/factory-$t
-done
+say "Befehl factory-measure einrichten"
+printf '#!/bin/sh\nexec /root/.bun/bin/bun %s/scripts/factory-measure.ts "$@"\n' "$FACTORY_DIR" > /usr/local/bin/factory-measure
+chmod +x /usr/local/bin/factory-measure
+# factory-stats ist in factory-measure aufgegangen (Abschnitt „Läufe“): alten Befehl wegräumen
+rm -f /usr/local/bin/factory-stats
 # Den Verbesserungs-Lauf gibt es nicht mehr (die Retro nach jedem Merge übernimmt das): Überbleibsel wegräumen
 rm -f /usr/local/bin/factory-improve /var/lib/software-factory/improve-requested /var/lib/software-factory/improve-last
 rm -rf /var/lib/software-factory/improve-work

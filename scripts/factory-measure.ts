@@ -3,13 +3,17 @@
 //
 //   factory-measure                    alle archivierten Features, eine Zeile je Feature
 //   factory-measure --issue 192        nur dieses Feature, dazu je Lauf eine Zeile
-//   factory-measure --seit 2026-12-05  nur Features, deren erster Lauf danach lag
+//   factory-measure --seit 2026-12-05  nur Features, deren erster Lauf danach lag (Abschnitt „Läufe“: Läufe ab diesem Tag)
+//   factory-measure --bis 2026-12-10   Abschnitt „Läufe“: nur Läufe vor diesem Tag (z. B. vor/nach einer Änderung)
+//   factory-measure --tage 7           Abschnitt „Läufe“: nur die letzten 7 Tage
+//   factory-measure --repo name        nur ein Repo (Teil des Namens reicht)
 //   factory-measure --json             Rohdaten als JSON
 //
 // Oben steht je Feature (mit --issue je Lauf), welche Skills wie oft aufgerufen wurden, Teil-Agenten getrennt.
 //
 // Quellen: <dataDir>/archive/<owner>__<repo>__<n>/<zeit>__<phase>.jsonl (stream-json von claude -p)
 // und <dataDir>/metrics.jsonl (Dauer, Speicher-Abbrüche, Speicherspitzen). dataDir: FACTORY_DATA_DIR, Standard /var/lib/software-factory.
+// Vor dem Speicher steht der Abschnitt „Läufe“: alle Läufe aus metrics.jsonl (Prüfung, Bau, Abnahme) im gewählten Zeitraum.
 // Am Ende steht der Abschnitt „Speicher“: Vorschlag für containerMemory aus den letzten zwei fertigen Features
 // (immer diese zwei, unabhängig von --issue/--seit). Nur für Tests: FACTORY_CONFIG (Server-Einstellung) und FACTORY_RAM_MB.
 
@@ -17,6 +21,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviceText, memoryAdvice, type MemoryAdvice } from "./memory-advice.ts";
 import { skillCalls, skillCallsText, sumSkillCalls, type SkillCalls } from "./skill-calls.ts";
+import { filterRuns, runStats, runStatsText, type MetricRun } from "./run-stats.ts";
 
 const dataDir = process.env.FACTORY_DATA_DIR ?? "/var/lib/software-factory";
 const argv = process.argv.slice(2);
@@ -25,7 +30,7 @@ if (argv.includes("--help") || argv.includes("-h")) {
   console.log(readFileSync(new URL(import.meta.url), "utf8").split("\n").filter((l) => l.startsWith("//")).map((l) => l.slice(3)).join("\n"));
   process.exit(0);
 }
-const onlyIssue = arg("--issue"), since = arg("--seit"), asJson = argv.includes("--json");
+const onlyIssue = arg("--issue"), since = arg("--seit"), asJson = argv.includes("--json"), repoFilter = arg("--repo");
 
 // Was als Verstoß oder Ablehnung zählt. Bewusst eng gefasst: lieber eine Lücke als falscher Alarm.
 const REJECTED = /isolated in the worktree|too complex to verify|<tool_use_error>Blocked/;
@@ -131,11 +136,15 @@ function memorySection(all: { repo: string; issue: number; runs: { t: string }[]
   }
 }
 const printMemory = (m: { text: string }) => console.log(`\nSpeicher\n${m.text}`);
+const runs = runStats(filterRuns(metrics as unknown as MetricRun[], { tage: Number(arg("--tage") ?? 0), repo: repoFilter, seit: since, bis: arg("--bis") }));
+const printRuns = () => console.log(`\nLäufe${since || arg("--bis") ? ` (${since ?? "Anfang"} bis ${arg("--bis") ?? "heute"})` : arg("--tage") ? ` (letzte ${arg("--tage")} Tage)` : ""}\n${runStatsText(runs)}`);
 
 const archive = join(dataDir, "archive");
 if (!existsSync(archive)) {
+  if (asJson) { console.log(JSON.stringify({ features: [], summary: [], runs, memory: memorySection([]) }, null, 2)); process.exit(0); }
   console.log(`Kein Archiv unter ${archive}.`);
-  if (!asJson) printMemory(memorySection([]));
+  printRuns();
+  printMemory(memorySection([]));
   process.exit(0);
 }
 const allFeatures = readdirSync(archive).filter((d) => /__\d+$/.test(d)).map((dir) => {
@@ -151,7 +160,7 @@ const allFeatures = readdirSync(archive).filter((d) => /__\d+$/.test(d)).map((di
   return { repo: `${owner}/${repo}`, issue, start: runs[0]?.t ?? "", runs };
 });
 const memory = memorySection(allFeatures.filter((f) => f.runs.length));
-const features = allFeatures.filter((f) => f.runs.length && (!onlyIssue || String(f.issue) === onlyIssue) && (!since || f.start >= since))
+const features = allFeatures.filter((f) => f.runs.length && (!repoFilter || f.repo.includes(repoFilter)) && (!onlyIssue || String(f.issue) === onlyIssue) && (!since || f.start >= since))
   .sort((a, b) => a.start.localeCompare(b.start));
 
 const sum = (xs: (number | undefined | null)[]) => xs.reduce<number>((a, x) => a + (x ?? 0), 0);
@@ -174,8 +183,8 @@ const summary = features.map((f) => {
   };
 });
 
-if (asJson) { console.log(JSON.stringify({ features, summary, memory }, null, 2)); process.exit(0); }
-if (!summary.length) { console.log("Keine archivierten Features im gewählten Bereich."); printMemory(memory); process.exit(0); }
+if (asJson) { console.log(JSON.stringify({ features, summary, runs, memory }, null, 2)); process.exit(0); }
+if (!summary.length) { console.log("Keine archivierten Features im gewählten Bereich."); printRuns(); printMemory(memory); process.exit(0); }
 // Zuerst die Skill-Aufrufe (eine Zeile je Feature bzw. je Lauf): Greift eine Angleichung, sieht man es hier zuerst.
 console.log("Skill-Aufrufe");
 for (const f of features) {
@@ -194,4 +203,5 @@ if (onlyIssue) {
 console.log("Erklärung: abgelehnte Befehle = Ablehnungen des Worktree-Schutzes bei Teil-Agenten; per Muster = pkill/killall/kill $(pgrep …);");
 console.log("Runden Pflicht-Checks = Aufrufe von factory-verify durch den Haupt-Agenten; nur über Tests = Szenarien mit ⚠️ im Abnahmebericht.");
 console.log("Skill-Aufrufe = Skill-Werkzeug und /befehl am Anfang eines Auftrags; Teil-Agenten getrennt. Der /befehl steht erst seit der Zählung im Protokoll.");
+printRuns();
 printMemory(memory);

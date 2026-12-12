@@ -67,11 +67,6 @@ const STATUS: Record<string, { name: string; color: string; description: string 
 const PAUSED_LABEL = { name: "factory:paused", color: "FBCA04", description: "Factory: Pause wegen Claude-Nutzungslimit, geht automatisch weiter" };
 const BOARD_ALIAS: Record<string, string> = { paused: "working" };
 const STEPS: Record<string, string> = { architecture: "Architektur", diagnosing: "Fehlersuche", implementing: "Umsetzung", verifying: "Tests" };
-// Alte Labels (vor dem neuen Status-Modell) → neue
-const LEGACY: Record<string, string> = {
-  queued: "new", triage: "checking", investigating: "working", implementing: "working",
-  verifying: "working", pr: "review", waiting: "question",
-};
 let CONTAINER_UID = 1001; // Nutzer im Job-Image, wird beim Start aus dem Image gelesen
 /** GitHub-Login, unter dem die Factory kommentiert. Nur Marker dieses Logins zählen als Factory-Zustand. */
 let FACTORY_LOGIN = "";
@@ -84,8 +79,8 @@ function log(event: string, data: Record<string, unknown> = {}) {
 export function loadConfig(path = CONFIG_PATH): Config {
   const c = JSON.parse(readFileSync(path, "utf8"));
   return {
-    label: "factory", maxParallel: 2, model: "opus", workflow: "pocock", pollSeconds: 60,
-    jobTimeoutMinutes: 90, image: "software-factory-job:latest", dataDir: "/var/lib/software-factory",
+    label: "factory", maxParallel: 1, model: "opus", workflow: "pocock", pollSeconds: 60,
+    jobTimeoutMinutes: 360, image: "software-factory-job:latest", dataDir: "/var/lib/software-factory",
     containerMemory: "3g", maxReworks: 2, ...c,
   };
 }
@@ -246,14 +241,7 @@ export function unreadHumanComments(cfg: Config, issue: Issue, seenUntil?: strin
 export const latestCommentAt = (issue: Issue) => issue.comments.reduce((m, c) => (c.createdAt > m ? c.createdAt : m), "");
 
 async function listOpenIssues(cfg: Config, repo: string): Promise<Issue[]> {
-  const args = ["issue", "list", "-R", repo, "--label", cfg.label, "--state", "open", "--limit", "100", "--json"];
-  try { return JSON.parse(await gh([...args, "number,title,body,url,labels,comments,parent"])); }
-  catch (e) {
-    // Ältere GitHub CLI kennt das Feld "parent" noch nicht
-    if (!String(e).includes("parent")) throw e;
-    log("gh:no-parent-field", { hint: "GitHub CLI aktualisieren (ab 2.94), sonst werden Sub-Issues nicht erkannt" });
-    return JSON.parse(await gh([...args, "number,title,body,url,labels,comments"]));
-  }
+  return JSON.parse(await gh(["issue", "list", "-R", repo, "--label", cfg.label, "--state", "open", "--limit", "100", "--json", "number,title,body,url,labels,comments,parent"]));
 }
 
 async function findPr(repo: string, n: number, state: "open" | "merged" | "all") {
@@ -739,9 +727,7 @@ export function buildPrompt(cfg: Config, repo: string, issue: Issue, phase: Phas
   const start = phase === "check"
     ? `Phase **Prüfung**: Prüfe nur, entwickle nichts. Beginne mit \`factory-report checking "..."\` und ende mit approved (vorher Testszenarien nach /scenarios/scenarios.md), question oder rejected.`
     : phase === "build"
-      ? cfg.workflow === "pocock"
-        ? `Phase **Bau**: Die Prüfung ist bestanden (siehe Verlauf). Die Factory steuert die Schritte; was jetzt zu tun ist, steht in den Anweisungen zu diesem Schritt.`
-        : `Phase **Bau**: Die Prüfung ist bestanden (siehe Verlauf). Beginne mit \`factory-report architecture "..."\` (bei Änderungswunsch oder Rückgabe aus der Abnahme direkt mit implementing). Ende mit built.`
+      ? `Phase **Bau**: Die Prüfung ist bestanden (siehe Verlauf). Die Factory steuert die Schritte; was jetzt zu tun ist, steht in den Anweisungen zu diesem Schritt.`
       : `Phase **Abnahme**: Du bist der unabhängige Prüfer für den PR ${prUrl ?? ""}. Ende mit accepted, rework oder (nur in der letzten Runde) unresolved.`;
   return [
     `# Auftrag`,
@@ -850,8 +836,8 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
   log("job:started", { repo, issue: issue.number, phase, mode, container: name, skillsRef: skills.ref });
 }
 
-/** Nach einem Bau-Lauf: Sind die Pflicht-Checks auf genau dem gepushten Stand grün und ist die Spec unverändert? */
-async function checkBuild(repo: string, issue: number, dir: string, prUrl?: string): Promise<string | null> {
+/** Nach einem Bau-Lauf: Sind die Pflicht-Checks auf genau dem gepushten Stand grün? (Die Spec ist das Issue, nicht eine Datei im Repo.) */
+async function checkBuild(repo: string, issue: number, dir: string): Promise<string | null> {
   const verify = readJobJson(join(dir, "verify.json"), 2_000_000);
   if (!verify || verify.ok !== true || !Array.isArray(verify.results) || verify.results.length === 0) {
     return "Die Pflicht-Checks wurden nicht ausgeführt oder sind nicht grün (`factory-verify`).";
@@ -865,13 +851,6 @@ async function checkBuild(repo: string, issue: number, dir: string, prUrl?: stri
   }
   if (!head) return `Der Branch \`factory/${issue}\` wurde nicht gepusht.`;
   if (verify.sha !== head) return `Die Checks liefen auf \`${String(verify.sha).slice(0, 7)}\`, gepusht ist aber \`${head.slice(0, 7)}\`. Nach dem letzten Commit muss \`factory-verify\` erneut laufen.`;
-  if (prUrl) {
-    try {
-      const files = (await gh(["pr", "diff", prUrl, "--name-only"])).split("\n");
-      const spec = files.find((f) => /^features\/[^/]+\/spec\.md$/.test(f.trim()));
-      if (spec) return `Der Pull Request ändert die Spec \`${spec.trim()}\`. Die Spec ist der Vertrag und darf nur vom Menschen geändert werden.`;
-    } catch {}
-  }
   return null;
 }
 
@@ -1281,7 +1260,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
     problem = `Claude Code wurde mit einem Fehler beendet (Exit-Code ${c.exitCode}).`;
     if (status.status !== "failed") cause = "crash";
   }
-  if (!problem && c.phase === "build" && status.status === "accepting") problem = await checkBuild(c.repo, c.issue, dir, status.pr);
+  if (!problem && c.phase === "build" && status.status === "accepting") problem = await checkBuild(c.repo, c.issue, dir);
   const ended = !problem;
   // Lauf ohne gültiges Ergebnis, weil das Nutzungslimit erreicht war oder das Netz weg war → Pause statt Fehlschlag
   const hit = ended ? null
@@ -1378,7 +1357,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
     }, null, 2));
   } catch (e) { log("runs:error", { error: String(e) }); }
   archiveRun(cfg, c.repo, c.issue, c.phase);
-  // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-stats
+  // Dauerhaft festhalten, auch nach dem Aufräumen: Grundlage für factory-measure
   appendFileSync(join(cfg.dataDir, "metrics.jsonl"), JSON.stringify({
     t: new Date().toISOString(), repo: c.repo, issue: c.issue, phase: c.phase, mode: c.mode,
     status: metricStatus, cause: metricCause, exitCode: c.exitCode, seconds: Number.isFinite(seconds) ? seconds : null, verifyRuns, verifySeconds: timing?.seconds ?? null, flaky: built ? flaky?.tests.length ?? 0 : null,
@@ -1601,12 +1580,6 @@ async function tickRepo(cfg: Config, repo: string, containers: Container[], unfi
     await docker(["rm", "-f", c.name]).catch(() => {});
     resetState(cfg, repo, c.issue);
     slots.free++;
-  }
-
-  // Alte Labels aus der ersten Version umstellen
-  for (const issue of issues) {
-    const legacy = LEGACY[stageOf(issue) ?? ""];
-    if (legacy) await setStage(repo, issue, legacy);
   }
 
   // Review abgeschlossen: PR gemergt → Fertig

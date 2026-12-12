@@ -3,11 +3,11 @@
     "DEIN-GITHUB-NAME/dein-repo"
   ],
   "label": "factory",
-  "maxParallel": 2,
+  "maxParallel": 1,
   "model": "opus",
   "workflow": "pocock",
   "pollSeconds": 60,
-  "jobTimeoutMinutes": 90,
+  "jobTimeoutMinutes": 360,
   "hangMinutes": 20,
   "containerMemory": "3g",
   "tests": {

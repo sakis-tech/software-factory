@@ -55,6 +55,19 @@ Danach Claude- und GitHub-Login, Factory starten, Projekt anbinden. Schritt für
 
 Die Factory enthält nur, was für jedes Projekt gilt. Was ein Projekt zusätzlich braucht, steht im Projekt: Befehle in `.factory/setup.json`, Schritte der Projektleitung (*PR fertig*, *Nach dem Merge*) in dessen `CLAUDE.md`. Server-eigene Angaben stehen in `/etc/software-factory/`.
 
+## Bewusst weggelassen
+
+Diese Bausteine gab es oder waren geplant; sie fehlen mit Absicht. Bitte nicht ohne neuen Grund wieder einbauen.
+
+- **Verbesserungs-Lauf** (ein eigener Lauf, der das Handbuch selbst ändert): Die Retro nach jedem Merge ändert höchstens eine Sache und misst sie; ein zweiter Weg würde sich mit ihr überschneiden.
+- **Speicher-Messung vor Tests** (auf freien Speicher warten): Was gerade startet, wächst erst danach; feste Plätze im Test-Schloss und eine feste Speichergrenze je Container sind berechenbar.
+- **Prüffrei-Nachtrag** (Dateien, deren Änderung keinen Prüflauf braucht): In vielen Bauten lief kein voller Prüflauf nur wegen Doku; der Nutzen trägt die zusätzliche Regel nicht.
+- **Ausdünnen auf Vorrat** (Browser-Tests vorsorglich streichen): spart wenige Sekunden je Lauf; ausgedünnt wird erst, wenn das Zeitbudget reißt, gezielt bei den langsamsten Tests.
+- **Alte Labels umstellen** (Status-Labels aus der ersten Version): Kein Issue trägt sie noch, und das Status-Modell ist seitdem gleich.
+- **Rückweg für ein altes `gh`** (ohne Feld `parent`): Das Image und `setup.sh` bringen eine passende Version mit; mit einem zu alten `gh` soll die Factory scheitern statt Sub-Issues still zu übersehen.
+- **Prüfung auf geänderte Spec-Dateien** im Repo: Die Spec ist das Issue; den Issue-Text ändert die Factory nie.
+- **`factory-stats`**: Was es zeigte, zeigt `factory-measure` im Abschnitt „Läufe“; zwei Mess-Befehle zeigten fast dasselbe.
+
 ## Entwickeln
 
 Tests für den Runner: `node --test runner/main.test.ts` (Node 22.6+, ohne GitHub und Docker). Dazu gehört ein Neutralitäts-Test, der das Repo frei von Projekt-Eigenem hält. Regeln für Änderungen: [CLAUDE.md](CLAUDE.md).

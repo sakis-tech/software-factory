@@ -23,8 +23,6 @@ label "factory:review"         "E99695" "Factory: PR bereit, du bist dran"
 label "factory:paused"         "FBCA04" "Factory: Pause wegen Claude-Nutzungslimit, geht automatisch weiter"
 label "factory:done"           "0E8A16" "Factory: gemergt"
 label "factory:failed"         "D93F0B" "Factory: technisch hängen geblieben"
-# Labels aus der ersten Version entfernen
-for old in queued triage investigating implementing verifying pr waiting; do gh label delete "factory:$old" -R "$REPO" --yes >/dev/null 2>&1 || true; done
 
 if [ -f "$CONF" ]; then
   TMP=$(mktemp)

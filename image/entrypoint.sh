@@ -138,7 +138,7 @@ step_text() { sed -e 's/\$FACTORY_DEFAULT_BRANCH/'"$DEFAULT_BRANCH"'/g' -e 's/\$
 
 : > /work/claude.jsonl; : > /work/claude.err
 set +e
-if [ "$WORKFLOW" = "pocock" ] && [ "$PHASE" = "build" ]; then
+if [ "$PHASE" = "build" ]; then
   # Matt Pococks Skills (Plugin, volle Namen /mattpocock-skills:<skill>) dürfen nur per /befehl gestartet werden: die Factory ruft sie nacheinander auf, jeder Schritt mit frischem Kontext.
   ISSUE_URL="https://github.com/$REPO/issues/$ISSUE"
   CODE=0

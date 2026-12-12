@@ -10,11 +10,11 @@ Der Runner liest die Datei bei jedem Durchgang neu, ein Neustart ist nicht nöti
 |---|---|---|
 | `repos` | – | Angebundene Repos (`besitzer/repo`). Trägt `scripts/add-repo.sh` ein. |
 | `label` | `factory` | Label, mit dem ein Issue an die Factory geht |
-| `maxParallel` | `2` | Wie viele Agent-Läufe gleichzeitig (Prüfung, Bau, Abnahme), über alle Repos zusammen. Abo-Limits gelten für Factory und deine normale Claude-Nutzung zusammen. |
+| `maxParallel` | `1` | Wie viele Agent-Läufe gleichzeitig (Prüfung, Bau, Abnahme), über alle Repos zusammen. Abo-Limits gelten für Factory und deine normale Claude-Nutzung zusammen. |
 | `model` | `opus` | Modell für alle Agents |
 | `workflow` | `pocock` | Handbuch unter `workflows/<name>/` |
 | `pollSeconds` | `60` | Abstand der Durchgänge des Runners |
-| `jobTimeoutMinutes` | `90` | Danach wird ein Lauf hart beendet und steht auf „Fehlgeschlagen“. Große Features brauchen im Bau mehrere Stunden; mit `containerCpus` dauern Läufe länger. Die Limit-Pause zählt nicht mit. |
+| `jobTimeoutMinutes` | `360` | Danach wird ein Lauf hart beendet und steht auf „Fehlgeschlagen“. Große Features brauchen im Bau mehrere Stunden; mit `containerCpus` dauern Läufe länger. Die Limit-Pause zählt nicht mit. |
 | `hangMinutes` | `20` | Nach so vielen Minuten ohne Ausgabe und ohne Rechenlast gilt ein Lauf als Hänger und startet einmal neu (siehe [Funktionsweise](funktionsweise.md#hänger-und-neustart)). `0` = aus; dann endet auch ein am Nutzungslimit stehen gebliebener Lauf erst am Zeitlimit. |
 | `containerMemory` | siehe Vorlage | Speicher je Agent-Container (`docker --memory`). Ein laufender Container lässt sich ohne Neustart anheben: `docker update --memory <wert> --memory-swap <wert> <container>`. Den Wert schlägt die Factory vor, siehe [Speicher-Vorschlag](#speicher-vorschlag-für-containermemory). |
 | `containerCpus` | keine Grenze | Höchstens so viele CPU-Kerne je Agent-Container (`docker --cpus`, auch Kommazahlen). Ohne Grenze belegen parallele Tests alle Kerne; mit Grenze bleiben Kerne frei für Vorschau und Bedienung, Läufe dauern länger. |
