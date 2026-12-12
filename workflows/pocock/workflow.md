@@ -5,7 +5,7 @@ Baut auf den Skills aus [mattpocock/skills](https://github.com/mattpocock/skills
 ## Aufgabenteilung
 
 - **Du (lokal mit Claude Code):** einmal pro Repo `/mattpocock-skills:setup-matt-pocock-skills` (GitHub als Tracker, das Label für `ready-for-agent` heißt `factory`). Pro Feature: `/mattpocock-skills:grill-with-docs` → `/mattpocock-skills:to-spec`. Die Spec landet als GitHub Issue und bekommt automatisch das Label `factory`. Damit übernimmt die Factory.
-- **Factory (auf dem Server, ohne dich):** Prüfung der Spec, `/mattpocock-skills:to-tickets` (Tickets als Sub-Issues), `/mattpocock-skills:implement-spec` (inkl. `/mattpocock-skills:code-review`), Pull Request, unabhängige Abnahme.
+- **Factory (auf dem Server, ohne dich):** Prüfung der Spec, bei einem Bug `/mattpocock-skills:diagnosing-bugs` statt Tickets, sonst `/mattpocock-skills:to-tickets` (Tickets als Sub-Issues), `/mattpocock-skills:implement-spec` (inkl. `/mattpocock-skills:code-review`), Pull Request, unabhängige Abnahme.
 - **Du:** Pull Request prüfen, mergen, danach `/mattpocock-skills:retro` (startet der Factory-Wächter).
 
 ## Ablage
@@ -24,6 +24,7 @@ Baut auf den Skills aus [mattpocock/skills](https://github.com/mattpocock/skills
   2. Schritt **Umsetzung** → `/mattpocock-skills:implement-spec` auf dem Branch `factory/<nummer>` (Sub-Agents, `/mattpocock-skills:tdd`, `/mattpocock-skills:code-review`), Entwurfs-PR
   3. Schritt **Tests** → Abschluss: `factory-verify` auf dem gepushten Stand, PR-Text nach `/mattpocock-skills:pr`, Meldung `built`
 - **Abnahme** (eigener Lauf, neuer Agent): Spec-Issue, Akzeptanzkriterien der Tickets und Testszenarien im Browser prüfen. Bestanden → **Review**, sonst zurück in den Bau (max. 2 Runden, danach Review mit „Abnahme nicht bestanden“).
-- **Rückgabe, Änderungswunsch, erneuter Versuch:** `/mattpocock-skills:implement` mit den Befunden auf demselben Branch, dann wieder Abschluss.
+- **Bug** (allein das Label `bug` am Issue entscheidet; der Runner gibt die Art an den Lauf weiter): Die Prüfung gibt ein Issue zurück, dessen Label nicht zum Inhalt passt. Im Bau ersetzt der Schritt **Fehlersuche** → `/mattpocock-skills:diagnosing-bugs` die Schritte Architektur und Umsetzung: Ursache finden, roter Test als eigener Commit, Reparatur als zweiter, Code-Review, Entwurfs-PR, keine Tickets. Braucht die Reparatur neues Verhalten oder einen großen Umbau, endet der Bau mit `rejected` („braucht eine Spec“) und der Fehlersuche als Kommentar im Issue. Abschluss und Abnahme wie bei Features.
+- **Rückgabe, Änderungswunsch, erneuter Versuch:** `/mattpocock-skills:implement` mit den Befunden auf demselben Branch, dann wieder Abschluss. Bei einem Bug startet ein erneuter Versuch (oder eine Antwort auf eine Rückfrage) wieder die Fehlersuche.
 
 Stack-Regeln: `/factory/stacks/<name>.md` (laut `docs/stack.md`). Regeln für Teil-Agenten: `/factory/workflows/pocock/helfer.md`.

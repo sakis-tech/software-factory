@@ -142,7 +142,24 @@ if [ "$WORKFLOW" = "pocock" ] && [ "$PHASE" = "build" ]; then
   # Matt Pococks Skills (Plugin, volle Namen /mattpocock-skills:<skill>) dürfen nur per /befehl gestartet werden: die Factory ruft sie nacheinander auf, jeder Schritt mit frischem Kontext.
   ISSUE_URL="https://github.com/$REPO/issues/$ISSUE"
   CODE=0
-  if [ "$MODE" = "new" ] || [ "$MODE" = "retry" ]; then
+  if { [ "$MODE" = "new" ] || [ "$MODE" = "retry" ] || [ "$MODE" = "answer" ]; } && [ "${ISSUE_KIND:-feature}" = "bug" ]; then
+    # Bug-Weg (Label bug, vom Runner als ISSUE_KIND übergeben): Ursache finden und reparieren, keine Tickets.
+    # Auch nach einer Antwort: Die Rückfrage kam aus der Fehlersuche, dort geht es weiter. Rückgabe und Änderungswunsch → implement.
+    SUBS=$(gh issue view "$ISSUE" -R "$REPO" --json subIssues --jq '.subIssues.totalCount' 2>/dev/null || echo 0)
+    if [ "${SUBS:-0}" != "0" ]; then
+      log "Bug mit $SUBS Sub-Issues: Rückfrage statt Bau"
+      factory-report question "Das Issue hat das Label bug, aber schon $SUBS Sub-Issues. Ein Bug wird ohne Tickets repariert, eine Zerlegung gehört zu einem Feature. Die Factory zerlegt nichts doppelt und baut nichts, bis das geklärt ist." \
+        --question "Wie soll es weitergehen? A) Es ist ein Bug: Schließe die Sub-Issues (nicht geplant) und antworte hier „Bug“; die Factory repariert ihn ohne Tickets (Empfehlung, wenn der Fehler klein ist). B) Es ist ein Feature: Entferne das Label bug und antworte „Feature“; die Factory baut die vorhandenen Tickets." >/dev/null
+    else
+      log "Schritt 1: /mattpocock-skills:diagnosing-bugs"
+      factory-report diagnosing "Bug wird untersucht und repariert (/mattpocock-skills:diagnosing-bugs)" >/dev/null
+      run_claude "/mattpocock-skills:diagnosing-bugs $ISSUE_URL
+
+$(step_text diagnosing-bugs)
+
+$(cat /work/prompt.md)"; CODE=$?
+    fi
+  elif [ "$MODE" = "new" ] || [ "$MODE" = "retry" ]; then
     SUBS=$(gh issue view "$ISSUE" -R "$REPO" --json subIssues --jq '.subIssues.totalCount' 2>/dev/null || echo 0)
     if [ "${SUBS:-0}" = "0" ]; then
       log "Schritt 1: /mattpocock-skills:to-tickets"

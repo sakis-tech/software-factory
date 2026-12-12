@@ -23,7 +23,7 @@ STATUS_DE = {
     "done": "Fertig", "failed": "Fehlgeschlagen", "paused": "Pause (Limit/Netz)",
     "restarted": "neu gestartet",
 }
-STEP_DE = {"architecture": "Architektur", "implementing": "Umsetzung", "verifying": "Tests"}
+STEP_DE = {"architecture": "Architektur", "diagnosing": "Fehlersuche", "implementing": "Umsetzung", "verifying": "Tests"}
 PHASE_DE = {"check": "Prüfung", "build": "Bau", "accept": "Abnahme"}
 CAUSE_DE = {"hang": "Hänger erkannt", "crash": "Lauf abgestürzt", "lost": "Lauf verloren gegangen", "no-result": "Lauf ohne Ergebnis beendet"}
 

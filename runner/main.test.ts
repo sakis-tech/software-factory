@@ -560,6 +560,13 @@ test("Bau mit grünen Checks auf einem älteren Commit gilt nicht als gebaut", a
   assert.equal(r.metric.status, "failed");
 });
 
+test("Bau meldet „braucht eine Spec“ (rejected): gültiger Endstand, kein Fehlschlag, kein Neustart", async () => {
+  const r = await finishRun("build", { "status.json": '{"status":"rejected"}', "claude.jsonl": result() });
+  assert.equal(r.metric.status, "rejected");
+  assert.equal(r.failedComment, "");
+  assert.equal(r.state.restart, undefined);
+});
+
 test("Bau mit grünen Checks auf dem gepushten Commit geht in die Abnahme", async () => {
   const verify = JSON.stringify({ sha: headSha, ok: true, results: [{ name: "lint", exit: 0 }] });
   const r = await finishRun("build", { "status.json": '{"status":"accepting","pr":"https://x/pull/1"}', "verify.json": verify, "claude.jsonl": result() });
@@ -740,12 +747,12 @@ test("GitHub beim Auswerten weg: Derselbe Abbruch zählt einmal und behält sein
 });
 
 // Nachgebaute Welt für tick(): ein Issue, ein Container, die cgroup als Ordner
-function world(o: { phase?: "check" | "build" | "accept"; mode?: string; label: string; state?: any; config?: Partial<Config>; comments?: any[]; dockerfile?: boolean; gh?: (cmd: string[]) => string | undefined }) {
+function world(o: { phase?: "check" | "build" | "accept"; mode?: string; label: string; labels?: string[]; state?: any; config?: Partial<Config>; comments?: any[]; dockerfile?: boolean; gh?: (cmd: string[]) => string | undefined }) {
   const config = cfg({ repos: ["a/b"], hangMinutes: 0.001, ...o.config });
   const job = join(config.dataDir, "jobs", "a__b__7");
   const cgroup = join(config.dataDir, "cgroup"), dir = join(cgroup, "docker", "abc");
   for (const d of [job, dir, join(config.dataDir, "state")]) mkdirSync(d, { recursive: true });
-  const w = { config, job, cpu: 0, running: true, exists: true, exitCode: 0, label: o.label, posted: [] as string[], prompt: "", launched: null as null | { phase: string; mode: string },
+  const w = { config, job, cpu: 0, running: true, exists: true, exitCode: 0, label: o.label, posted: [] as string[], prompt: "", launched: null as null | { phase: string; mode: string }, run: [] as string[],
     state: () => JSON.parse(readFileSync(join(config.dataDir, "state", "a__b__7.json"), "utf8")),
     status: () => JSON.parse(readFileSync(join(config.dataDir, "state", "runner-status.json"), "utf8")),
     metrics: () => readFileSync(join(config.dataDir, "metrics.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)),
@@ -765,13 +772,13 @@ function world(o: { phase?: "check" | "build" | "accept"; mode?: string; label: 
         if (a === "docker" && b === "run" && cmd.includes("software-factory=1")) {
           const label = (k: string) => cmd.find((x) => x.startsWith(`sf.${k}=`))!.split("=")[1];
           Object.assign(w, { exists: true, running: true, exitCode: 0, phase: label("phase"), mode: label("mode"), startedAt: new Date().toISOString() });
-          w.launched = { phase: w.phase, mode: w.mode };
+          w.launched = { phase: w.phase, mode: w.mode }; w.run = cmd;
           w.prompt = readFileSync(join(job, "prompt.md"), "utf8");
         }
         if (a === "gh" && b === "issue" && c === "edit") w.label = cmd[cmd.indexOf("--add-label") + 1];
         if (a === "gh" && b === "issue" && (c === "list" || c === "view")) {
           if (cmd.includes("closed")) return "[]";
-          const i = { ...issue(o.comments ?? []), labels: [{ name: w.label }] };
+          const i = { ...issue(o.comments ?? []), labels: [{ name: w.label }, ...(o.labels ?? []).map((name) => ({ name }))] };
           return JSON.stringify(c === "list" ? [i] : i);
         }
         if (a === "gh" && b === "pr" && c === "list") return cmd.includes("open") ? '[{"number":3,"url":"https://x/pull/3","headRefOid":"s"}]' : "[]";
@@ -909,6 +916,31 @@ test("tick: beendeter, noch nicht ausgewerteter Lauf wird nicht überschrieben",
   await w.tick();
   assert.equal(w.launched, null);
   assert.ok(w.exists);
+});
+
+test("tick: allein das Label bug wählt den Bug-Weg; der Bau bekommt die Art, ohne bei GitHub nachzufragen", asRoot, async () => {
+  for (const [labels, kind] of [[["bug"], "bug"], [["Bug"], "bug"], [[], "feature"], [["bugfix", "enhancement"], "feature"]] as const) {
+    const w = world({ label: "factory:approved", labels: [...labels] });
+    w.exists = false;
+    await w.tick();
+    assert.deepEqual(w.launched, { phase: "build", mode: "new" });
+    assert.ok(w.run.includes(`ISSUE_KIND=${kind}`), `${labels}: ${w.run.join(" ")}`);
+    assert.match(w.prompt, kind === "bug" ? /- Art: Bug \(Label `bug`\)/ : /- Art: Feature \(kein Label `bug`\)/);
+  }
+});
+
+test("tick: Rückgabe aus der Abnahme bei einem Bug läuft als rework mit der Art Bug; die Prüfung bekommt die Art auch", asRoot, async () => {
+  const back = world({ label: "factory:working", labels: ["bug"], comments: [c("factory-bot", "<!-- software-factory:rework:accept -->\nBefund")] });
+  setFactoryLogin("factory-bot");
+  back.exists = false;
+  await back.tick();
+  assert.deepEqual(back.launched, { phase: "build", mode: "rework" });
+  assert.ok(back.run.includes("ISSUE_KIND=bug") && back.run.includes("MODE=rework"));
+  const check = world({ label: "factory:new", labels: ["bug"] });
+  check.exists = false;
+  await check.tick();
+  assert.equal(check.launched?.phase, "check");
+  assert.match(check.prompt, /- Art: Bug \(Label `bug`\)/);
 });
 
 test("tick: jeder neue Lauf beginnt mit leerem Zähler und leerer roter Liste für factory-verify", asRoot, async () => {

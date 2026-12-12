@@ -14,6 +14,7 @@ Runner auf deinem Server ── prüft jede Minute die Issues
 Eigener Docker-Container pro Lauf
   └─ Claude Code + Handbuch + Matt Pococks Skills
        Prüfung → Tickets → Umsetzung → Pflicht-Checks → Abnahme
+       (Bug: Prüfung → Fehlersuche → Pflicht-Checks → Abnahme)
         │
         ├─ unklar?  → Frage als Kommentar im Issue, wartet auf dich
         └─ fertig?  → Pull Request mit Checks + Screenshots
@@ -34,6 +35,15 @@ Eigener Docker-Container pro Lauf
 - **Startpaket** (`template/`): Grundgerüst neuer Projekte, das `scripts/new-project.sh` hineinlegt.
 
 Prüfung, Bau und Abnahme sind getrennte Läufe in eigenen Containern: Neue Issues werden sofort geprüft, gebaut wird, sobald ein Platz frei ist. Ein Bau zählt nur, wenn `factory-verify` auf genau dem gepushten Commit grün ist und die Spec unverändert bleibt. Besteht die Abnahme nach `maxReworks` Runden nicht, landet der PR mit „Abnahme nicht bestanden“ beim Menschen, nie als bestanden.
+
+## Bug-Weg
+
+Allein das Label `bug` am Issue wählt den Bug-Weg. Der Runner gibt die Art an jeden Lauf weiter (Zeile `Art` im Auftrag, im Bau `ISSUE_KIND=bug`); der Container fragt sie nicht selbst bei GitHub nach. Ohne Label `factory` wird auch ein Bug nie gebaut.
+
+- **Prüfung:** Passt das Label nicht zum Inhalt, gibt sie das Issue zurück (`rejected`): ohne `bug`, aber ein Fehler → „Label `bug` setzen“; mit `bug`, aber neues Verhalten → „das ist ein Feature, bitte Spec anlegen“. Ein von der Factory gemeldeter wackliger Test ist ein klarer Bug (erwartet: in jedem Lauf grün). Testszenarien schreibt sie wie bei Features.
+- **Bau:** Statt Tickets und Umsetzung ein Schritt **Fehlersuche** (`/mattpocock-skills:diagnosing-bugs`, Board-Schritt „Fehlersuche“, Anweisungen in `workflows/pocock/steps/diagnosing-bugs.md`): Ursache finden, ein Test, der genau das gemeldete Symptom rot zeigt, als eigener Commit, dann die Reparatur als zweiter Commit, Code-Review, Entwurfs-PR. Danach der Abschluss wie bei Features. Hat das Issue schon Sub-Issues, fragt die Factory nach, statt doppelt zu zerlegen.
+- **Braucht eine Spec:** Verlangt die Reparatur neues Verhalten oder einen großen Umbau, endet der Bau mit `rejected`. Im Branch liegt höchstens der rote Test, die Fehlersuche steht als Kommentar im Issue.
+- **Danach:** Rückgabe aus der Abnahme und Änderungswunsch laufen mit `/mattpocock-skills:implement`, ein erneuter Versuch und eine Antwort auf eine Rückfrage wieder mit der Fehlersuche.
 
 ## Ein Schloss für Tests
 
@@ -106,7 +116,7 @@ Trägt das Projekt eine Höchstdauer ein (`budgetMinutes`, siehe [Einstellungen]
 Stattdessen sagt der Agent selbst, wann ein Schritt fertig ist:
 
 - Jeder Endstand (`approved`, `question`, `rejected`, `built`, `accepted`, `rework`, `unresolved`, `failed`) schließt den laufenden Schritt.
-- Schritte ohne eigenen Endstand (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug nimmt die Meldung nur an, wenn nachweislich alles auf GitHub liegt: richtiger Branch ausgecheckt, keine Worktrees von Teil-Agenten mehr, keine uncommitteten Änderungen, kein Branch mit Commits, die im Integrations-Branch fehlen, nichts ungepusht. Sonst nennt es den Grund und was zu tun ist.
+- Schritte ohne eigenen Endstand (`/mattpocock-skills:to-tickets`, `/mattpocock-skills:diagnosing-bugs`, `/mattpocock-skills:implement-spec`, `/mattpocock-skills:implement`) enden mit `factory-report done "<was fertig ist>"`. Das Werkzeug nimmt die Meldung nur an, wenn nachweislich alles auf GitHub liegt: richtiger Branch ausgecheckt, keine Worktrees von Teil-Agenten mehr, keine uncommitteten Änderungen, kein Branch mit Commits, die im Integrations-Branch fehlen, nichts ungepusht. Sonst nennt es den Grund und was zu tun ist.
 - `image/step.sh` startet jeden Claude-Code-Aufruf. Läuft er 3 Minuten nach einer solchen Meldung noch, beendet das Skript ihn und wertet den Schritt als erfolgreich. Ohne Meldung fasst es nichts an: Ein Agent, der noch arbeitet, wird nie auf Verdacht gestoppt.
 
 Bleibt ein Agent mitten in der Arbeit hängen, kommt keine Meldung; dann greift die Hänger-Erkennung (unten). Dagegen stehen außerdem zwei Regeln im Handbuch: Ein Zug endet nie mit „ich warte“ (Teil-Agenten lassen lange Tests im Vordergrund laufen und melden erst das Ergebnis), und Prozesse werden nie per Muster beendet, nur per PID aus `$!` oder mit `timeout`. Claude Code bekommt den Auftrag über die Standard-Eingabe (`/work/step-prompt.md`) statt als Argument, damit er nicht in der Prozessliste steht und ein Muster den Haupt-Agenten nicht treffen kann.

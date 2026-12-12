@@ -66,7 +66,7 @@ const STATUS: Record<string, { name: string; color: string; description: string 
 /** Pause wegen Nutzungslimit von Claude. Eigenes Label, auf dem Board bleibt die Karte in „In Arbeit“. */
 const PAUSED_LABEL = { name: "factory:paused", color: "FBCA04", description: "Factory: Pause wegen Claude-Nutzungslimit, geht automatisch weiter" };
 const BOARD_ALIAS: Record<string, string> = { paused: "working" };
-const STEPS: Record<string, string> = { architecture: "Architektur", implementing: "Umsetzung", verifying: "Tests" };
+const STEPS: Record<string, string> = { architecture: "Architektur", diagnosing: "Fehlersuche", implementing: "Umsetzung", verifying: "Tests" };
 // Alte Labels (vor dem neuen Status-Modell) → neue
 const LEGACY: Record<string, string> = {
   queued: "new", triage: "checking", investigating: "working", implementing: "working",
@@ -288,9 +288,24 @@ async function initBoard(cfg: Config) {
       await gh(["api", "graphql", "-f", `query=mutation { updateProjectV2Field(input: {fieldId: "${status.id}", singleSelectOptions: [${options}]}) { clientMutationId } }`]);
       log("board:columns", { columns: Object.values(STATUS).map((s) => s.name) });
     }
-    if (!fields.find((f) => f.name === "Schritt")) {
+    const stepField = fields.find((f) => f.name === "Schritt");
+    if (!stepField) {
       await gh(["project", "field-create", String(number), "--owner", owner, "--name", "Schritt",
         "--data-type", "SINGLE_SELECT", "--single-select-options", Object.values(STEPS).join(",")]);
+    } else {
+      // Neuer Schritt (z. B. „Fehlersuche“): fehlende Optionen ergänzen, vorhandene behalten
+      const known = (stepField.options ?? []) as { id: string; name: string; color?: string; description?: string }[];
+      const missing = Object.values(STEPS).filter((n) => !known.some((o) => o.name === n));
+      if (missing.length) {
+        const opt = (o: { id?: string; name: string; color?: string; description?: string }) =>
+          `{${o.id ? `id: ${JSON.stringify(o.id)}, ` : ""}name: ${JSON.stringify(o.name)}, color: ${o.color ?? "GRAY"}, description: ${JSON.stringify(o.description ?? "")}}`;
+        const all = [...known, ...missing.map((name) => ({ name }))].map(opt).join(", ");
+        // Scheitert das, fehlt nur die neue Option (der Schritt bleibt dann leer); das Board selbst läuft weiter
+        try {
+          await gh(["api", "graphql", "-f", `query=mutation { updateProjectV2Field(input: {fieldId: "${stepField.id}", singleSelectOptions: [${all}]}) { clientMutationId } }`]);
+          log("board:steps", { added: missing });
+        } catch (e) { log("board:steps-error", { error: String(e) }); }
+      }
     }
     // Altes Zusatzfeld aus der ersten Version entfernen
     const legacy = fields.find((f) => f.name === "Factory");
@@ -702,6 +717,10 @@ async function listContainers(): Promise<Container[]> {
   return result;
 }
 
+/** Bug oder Feature: Allein das Label `bug` am Issue wählt den Bug-Weg (Groß- und Kleinschreibung egal). */
+export const issueKind = (issue: { labels: { name: string }[] }): "bug" | "feature" =>
+  issue.labels.some((l) => l.name.toLowerCase() === "bug") ? "bug" : "feature";
+
 export function buildPrompt(cfg: Config, repo: string, issue: Issue, phase: Phase, mode: Mode, prUrl?: string, extra?: string): string {
   const modeText: Record<Mode, string> = {
     new: "Neuer Lauf",
@@ -730,6 +749,7 @@ export function buildPrompt(cfg: Config, repo: string, issue: Issue, phase: Phas
     `- Workflow: ${cfg.workflow} (Beschreibung: /factory/workflows/${cfg.workflow}/workflow.md)`,
     `- Phase: ${phase === "check" ? "Prüfung" : phase === "build" ? "Bau" : "Abnahme"}`,
     `- Modus: ${modeText[mode]}`,
+    `- Art: ${issueKind(issue) === "bug" ? "Bug (Label `bug`)" : "Feature (kein Label `bug`)"}`,
     ...(extra ? [`- ${extra}`] : []),
     ``, `## Issue: ${issue.title}`, ``, issue.body || "_(kein Text)_",
     ``, `## Verlauf`, ``, comments || "_(keine Kommentare)_",
@@ -813,6 +833,7 @@ async function launch(cfg: Config, skills: { dir: string; ref: string }, repo: s
     ...agentLimits(cfg),
     "-e", `REPO=${repo}`, "-e", `ISSUE=${issue.number}`, "-e", `BRANCH=factory/${issue.number}`,
     "-e", `MODEL=${cfg.model}`, "-e", `WORKFLOW=${cfg.workflow}`, "-e", `PHASE=${phase}`, "-e", `MODE=${mode}`,
+    "-e", `ISSUE_KIND=${issueKind(issue)}`, // bug = Bug-Weg im Bau (entrypoint.sh); der Container fragt nicht selbst bei GitHub nach
     "-e", `FACTORY_LABEL=${cfg.label}`, // gemeldete Wackler dürfen es nicht bekommen (factory-verify prüft die Einstellung)
     "-e", "GH_TOKEN", "-e", authVar, // Werte kommen aus der Umgebung, nicht aus der Kommandozeile
     // Hintergrund-Subagenten nicht nach 10 Minuten abbrechen; das Job-Timeout begrenzt den Lauf.
@@ -1242,7 +1263,7 @@ async function finish(cfg: Config, c: Container, stop?: Stop) {
 
   const endStates: Record<Phase, string[]> = {
     check: ["approved", "question", "rejected", "failed"],
-    build: ["accepting", "question", "failed"],
+    build: ["accepting", "question", "rejected", "failed"], // rejected = Bug braucht eine Spec
     accept: ["review", "working", "question", "failed"], // working = Rückgabe an die Entwicklung
   };
   // Beendet der Runner einen Lauf und scheitert danach GitHub, läuft die Auswertung später ohne `stop` noch einmal

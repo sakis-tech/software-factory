@@ -9,7 +9,7 @@ Eine Software Factory mit Claude Code, die rund um die Uhr auf deinem eigenen Se
 3. Ein Agent auf deinem Server prüft die Spec und schreibt Testszenarien. Ein zweiter Agent entwickelt: Tickets, Umsetzung mit Teil-Agenten, Code-Review, Pflicht-Checks, Pull Request mit Belegen. Ein dritter, unabhängiger Agent nimmt das Ergebnis mit den Testszenarien ab, die der Entwickler nie gesehen hat. Ist etwas unklar, fragt die Factory im Issue nach. Alte Tests, die nur manchmal rot sind, halten den Bau nicht auf, sondern werden als eigenes Issue gemeldet. Auf Wunsch meldet die Factory auch, wenn der Prüflauf länger dauert als das Zeitbudget des Projekts.
 4. Du prüfst den Pull Request samt Vorschau und mergst. **Gemergt wird immer von dir.**
 
-Bugs gehen auch ohne Spec: Issue mit Label `factory` anlegen und beschreiben, was falsch ist und was du erwartest.
+Bugs gehen auch ohne Spec: Issue mit den Labels `bug` und `factory` anlegen und beschreiben, was falsch ist und was du erwartest. Die Factory sucht dann zuerst die Ursache, schreibt einen Test, der den Fehler rot zeigt, und repariert ihn ohne Tickets.
 
 **Status auf dem Board:** Neu → In Prüfung → Rückfrage / Abgelehnt → Freigegeben → In Arbeit → Abnahme → Review → Fertig, bei technischen Fehlern Fehlgeschlagen.
 

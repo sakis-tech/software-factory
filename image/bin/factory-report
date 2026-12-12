@@ -5,7 +5,7 @@
 #                   factory-report approved  "<Ergebnis der Prüfung>"
 #                   factory-report question  "<was du herausgefunden hast>" --question "<Frage mit Optionen>"
 #                   factory-report rejected  "<Grund>" --question "<was der Mensch tun muss>"
-# Phase "Bau":      factory-report architecture | implementing | verifying  "<was du tust>"
+# Phase "Bau":      factory-report architecture | diagnosing | implementing | verifying  "<was du tust>"
 #                   factory-report built     "<Zusammenfassung>" --pr <url> [--body-file <datei>]   (PR offen, Abnahme folgt)
 #                   factory-report question  "..." --question "..."
 # Phase "Abnahme":  factory-report accepted  "<Zusammenfassung>" --pr <url> --body-file <abnahmebericht>
@@ -81,8 +81,8 @@ case "$STAGE" in
   accepted|review) STATUS="review" ;;
   unresolved) STATUS="review"; UNRESOLVED=true ;;
   rework) STATUS="working" ;;
-  architecture|implementing|verifying) STATUS="working"; STEP="$STAGE" ;;
-  *) echo "Unbekannter Stand '$STAGE'. Erlaubt: checking approved question rejected architecture implementing verifying built accepted rework unresolved failed done" >&2; exit 2 ;;
+  architecture|diagnosing|implementing|verifying) STATUS="working"; STEP="$STAGE" ;;
+  *) echo "Unbekannter Stand '$STAGE'. Erlaubt: checking approved question rejected architecture diagnosing implementing verifying built accepted rework unresolved failed done" >&2; exit 2 ;;
 esac
 # In der Abnahme sind Zwischenschritte kein Statuswechsel: der Status bleibt "Abnahme"
 if [ "${PHASE:-build}" = "accept" ] && { [ "$STATUS" = "checking" ] || { [ "$STATUS" = "working" ] && [ "$STAGE" != "rework" ]; }; }; then

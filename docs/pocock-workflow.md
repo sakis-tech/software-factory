@@ -61,7 +61,7 @@ Im Projekt in Claude Code:
 
 Ab da arbeitet die Factory. Den Stand siehst du auf dem Board und im Issue. Am Ende bekommst du einen Pull Request mit Vorschau und Abnahmebericht. Prüfen, mergen; die Retro startet danach von selbst.
 
-Bugs gehen auch ohne Spec: Issue mit Label `factory`, beschreiben, was falsch ist und was du stattdessen erwartest.
+Bugs gehen auch ohne Spec: Issue mit den Labels `bug` und `factory`, beschreiben, was falsch ist und was du stattdessen erwartest. Die Factory repariert es mit `/mattpocock-skills:diagnosing-bugs`, ohne Tickets.
 
 ## Gut zu wissen
 
